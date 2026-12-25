@@ -273,6 +273,19 @@ test('any doubt about the server copy sends everything',async t=>{
  await upload(more);assert.deepEqual(server.sent,[readingAt(9).id]);
 });
 
+test('everything is sent again a day after the last full upload, which repairs a server that silently differs',async t=>{
+ const {server,upload}=backupServer(t),key='crystal-ball-uploaded',state=owned(4);
+ const marker=()=>JSON.parse(server.disk.get(key)!),age=(ms:number)=>server.disk.set(key,JSON.stringify({...marker(),full:marker().full+ms,recheck:undefined}));
+ await upload(state);age(-23*3600000);const full=marker().full;
+ for(const history of [[readingAt(9),...state.history],state.history]){await upload({...state,history});assert.ok(server.sent.length<2);assert.equal(marker().full,full,'a small upload keeps the time of the last full one')}
+ for(const ms of [-3600001,49*3600000]){
+  age(ms);server.rows.delete(`owner-a/${readingAt(0).id}`);server.rows.set(`owner-a/${readingAt(8).id}`,readingAt(8));
+  await upload(state);assert.equal(server.sent.length,4);assert.ok(Math.abs(Date.now()-marker().full)<60000);
+  await upload(state);assert.deepEqual(server.sent,[]);
+ }
+ for(const damage of [{full:undefined},{full:'soon'},{full:null},{readings:true},{readings:1},{readings:[]}]){server.disk.set(key,JSON.stringify({...marker(),...damage}));await upload(state);assert.equal(server.sent.length,4,JSON.stringify(damage))}
+});
+
 test('removing readings from a large archive keeps every request URL under the server limit',async t=>{
  const {server,upload}=backupServer(t);
  for(const count of [0,1,150,151,300,1000]){await upload(owned(1000));await upload(owned(count));}

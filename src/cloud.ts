@@ -63,11 +63,11 @@ export async function restoreBackup(state:AccountState,client:SupabaseClient|nul
  const progress=asksOf(state),seen=[...new Set([...progress.seen,...selfAnswers(remembered,teenSafe(state)).map(({key})=>askFor(key)!.id)])];
  return {...state,facts:remembered,history,ladder:{...state.ladder,asked:Math.max(questionsAsked(state),history.length)},asks:{...progress,seen,skipped:progress.skipped.filter(id=>!seen.includes(id))},backupOwner:user_id,chartWeather:undefined};
 }
-// What the server confirmed at the end of the last finished upload: whose archive, its knowledge.updated_at, and a fingerprint of each reading.
-type Uploaded={owner:string;at:string;recheck?:number;readings:Record<string,string>};
+// What the server confirmed at the end of the last finished upload: whose archive, its knowledge.updated_at, when everything was last sent, and a fingerprint of each reading.
+type Uploaded={owner:string;at:string;full:number;recheck?:number;readings:Record<string,string>};
 export const uploadedKey='crystal-ball-uploaded';
 // A request that seemed lost can still reach the server, but not later than this: its own time limits are far shorter.
-const lateRequestMs=60000;
+const lateRequestMs=60000,dayMs=86400000;
 const fingerprints=new WeakMap<Prediction,string>();
 // 53-bit cyrb53. Cached by object because readings are replaced, never edited in place.
 function fingerprint(reading:Prediction){
@@ -81,7 +81,7 @@ function fingerprint(reading:Prediction){
  return print;
 }
 async function lastUploaded(owner:string):Promise<Uploaded|null>{
- try{const last=JSON.parse(await AsyncStorage.getItem(uploadedKey)??'null');return last?.owner===owner&&typeof last.at==='string'&&last.readings?last:null}catch{return null}
+ try{const last=JSON.parse(await AsyncStorage.getItem(uploadedKey)??'null');return last?.owner===owner&&typeof last.at==='string'&&validFacts(last.readings)?last:null}catch{return null}
 }
 export async function mirror(state:AccountState,client:SupabaseClient|null=supabase){
  if(!client||!canRead(state))return;
@@ -102,20 +102,22 @@ export async function mirror(state:AccountState,client:SupabaseClient|null=supab
   }
  };
  // Failing to save this only means the next upload sends everything.
- const finish=async(at:string,recheck?:number)=>{try{await AsyncStorage.setItem(uploadedKey,JSON.stringify({owner:user_id,at,recheck,readings} satisfies Uploaded))}catch{}};
+ const finish=async(at:string,full:number,recheck?:number)=>{try{await AsyncStorage.setItem(uploadedKey,JSON.stringify({owner:user_id,at,full,recheck,readings} satisfies Uploaded))}catch{}};
  const last=await lastUploaded(user_id);let recheck:number|undefined=Date.now();
  if(last){
   // Every upload stamps updated_at first, so the stamp still being ours proves no other device and no unfinished upload has touched the archive.
   const at=new Date().toISOString(),held=await client.from('knowledge').update({facts:state.facts,updated_at:at}).eq('user_id',user_id).eq('updated_at',last.at).select('updated_at');
   if(held.error)throw held.error;
   if(held.data.length){
-   if(last.recheck&&Math.abs(Date.now()-last.recheck)>lateRequestMs)recheck=undefined;
-   else{
+   const settled=!!last.recheck&&Math.abs(Date.now()-last.recheck)>lateRequestMs;recheck=settled?undefined:last.recheck;
+   // A daily full upload repairs anything the stamp cannot reveal; a missing time or a clock change counts as old.
+   if(!settled&&Number.isFinite(last.full)&&Math.abs(Date.now()-last.full)<=dayMs){
     const changed=state.history.filter(p=>last.readings[p.id]!==readings[p.id]),removed=Object.keys(last.readings).some(id=>!(id in readings));
-    if(!changed.length&&!removed)return finish(at,last.recheck);
+    if(!changed.length&&!removed)return finish(at,last.full,recheck);
     await send(changed);if(removed)await removeOthers();
     const still=await client.from('knowledge').select('updated_at').eq('user_id',user_id).eq('updated_at',at);if(still.error)throw still.error;
-    if(still.data.length)return finish(at,last.recheck);
+    if(still.data.length)return finish(at,last.full,recheck);
+    recheck=Date.now();
    }
   }
  }
@@ -123,7 +125,7 @@ export async function mirror(state:AccountState,client:SupabaseClient|null=supab
  const at=new Date().toISOString();
  const saved=await client.from('knowledge').upsert({user_id,facts:state.facts,updated_at:at});if(saved.error)throw saved.error;
  await send(state.history);await removeOthers();
- await finish(at,recheck);
+ await finish(at,Date.parse(at),recheck);
 }
 
 // The admin and Apple keys remain on the Edge Function. The app sends only its session and fresh Apple code.
