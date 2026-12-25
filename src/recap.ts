@@ -5,6 +5,7 @@ import {addDays} from './whisper';
 
 // A playful name for what was most on someone's mind. It describes the asking, never whether forecasts came true.
 const identities:Record<SkyPrompt,string>={love:'The Hopeful Romantic',work:'The Rising Star',moving:'The Wanderer',learning:'The Eternal Student',growth:'The Quiet Bloomer',money:'The Fortune Seeker'};
+export const plural=(n:number,word:string)=>`${n} ${word}${n===1?'':'s'}`;
 export const identity=(theme:SkyPrompt|null)=>theme?identities[theme]:'The Whisper Keeper';
 
 // Counts only: the recap never scores whether forecasts came true.

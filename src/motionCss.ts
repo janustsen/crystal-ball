@@ -42,7 +42,6 @@ export const motionCss = `
 .inhale.screen-veil::after{animation-name:veil-gather}
 @keyframes veil-puff{0%{opacity:1;transform:scale(.4)}100%{opacity:0;transform:scale(1.7)}}
 @keyframes veil-gather{0%{opacity:0;transform:scale(1.8)}40%{opacity:.9}100%{opacity:0;transform:scale(.3)}}
-.motion-zoom{animation-duration:1000ms}
 
 /* Tap: every tappable squashes and stretches; a burst of brass sparks leaves the touch point. */
 .tap-squash{animation:tap-squash 420ms ${ease}!important}

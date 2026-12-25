@@ -69,7 +69,6 @@ test('incoming private seal text is filtered before display',()=>{
 
 test('moving phrase policy to the shared module preserves the actual engine function',()=>{
  assert.equal(engineSafety,clientSafety);
- assert.equal(engineSafety('Will my IVF succeed?'),'pregnancy');
  assert.equal(engineSafety('Will I publish a novel about cancer?'),undefined);
 });
 

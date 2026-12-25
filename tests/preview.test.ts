@@ -72,36 +72,6 @@ test('native clients supply their own origin to every preview route',async()=>{
   await Promise.all([server,upstream].map(server=>new Promise<void>(resolve=>server.close(()=>resolve()))));
  }
 });
-test('preview forwards every engine route to the configured port',async()=>{
- const previousPort=process.env.ENGINE_PORT,secret=randomBytes(32).toString('hex');
- let forwarded=0;
- const engine=createServer(async(req,res)=>{
-  forwarded++;
-  let body='';for await(const chunk of req)body+=chunk;
-  res.writeHead(202,{'content-type':'application/json'});
-  res.end(JSON.stringify({path:req.url,method:req.method,body}));
- });
- const server=createServer(bridge((_req:any,res:any)=>res.end('private client bundle'),secret));
- try{
-  await new Promise<void>(resolve=>engine.listen(0,'127.0.0.1',resolve));
-  process.env.ENGINE_PORT=String((engine.address() as {port:number}).port);
-  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const base=`http://127.0.0.1:${(server.address() as {port:number}).port}`;
-  for(const [path,target] of [['/engine','/'],['/engine/social','/social'],['/engine/health','/health']]){
-   const method=path==='/engine/health'?'GET':'POST',body=method==='POST'?'{"question":"hello"}':undefined;
-   const response=await fetch(base+path,{method,body,headers:{'x-preview-token':secret,origin:base}});
-   assert.equal(response.status,202);
-   assert.equal(response.headers.get('content-type'),'application/json');
-   assert.deepEqual(await response.json(),{path:target,method,body:body??''});
-  }
-  const removed=await fetch(base+'/engine/share',{method:'POST',headers:{'x-preview-token':secret,origin:base}});
-  assert.equal(await removed.text(),'private client bundle');
-  assert.equal(forwarded,3);
- }finally{
-  if(previousPort===undefined)delete process.env.ENGINE_PORT;else process.env.ENGINE_PORT=previousPort;
-  await Promise.all([server,engine].map(server=>new Promise<void>(resolve=>server.close(()=>resolve()))));
- }
-});
 test('preview refuses unauthenticated engine calls while the page and bundle load without login',async()=>{
  const secret=randomBytes(32).toString('hex');
  const server=createServer(bridge((_req:any,res:any)=>res.end('public client bundle'),secret));
@@ -122,8 +92,6 @@ test('preview refuses unauthenticated engine calls while the page and bundle loa
   assert.equal((await fetch(base+'/engine/health',{headers:{'x-preview-token':secret}})).status,401);
   const authenticated=await fetch(base+'/index.bundle',{headers:{authorization:'Basic '+Buffer.from(`preview:${secret}`).toString('base64')}});
   assert.equal(authenticated.status,200);assert.equal(await authenticated.text(),'public client bundle');
-  assert.equal((await fetch(base+'/engine',{headers:{'x-preview-token':secret,origin:base}})).status,405);
-  assert.equal((await fetch(base+'/engine',{method:'POST',headers:{'x-preview-token':secret,origin:'https://other.invalid'},body:'{}'})).status,403);
   for(const path of ['/engine','/engine/social','/engine/health']){
    assert.equal((await fetch(base+path,{method:path.endsWith('/health')?'POST':'GET',headers:{'x-preview-token':secret,origin:base}})).status,405);
    assert.equal((await fetch(base+path,{method:path.endsWith('/health')?'GET':'POST',headers:{'x-preview-token':secret,origin:'https://other.invalid'}})).status,403);
@@ -155,6 +123,7 @@ test('preview routes every engine endpoint to ENGINE_PORT and forwards social id
    for(const authorization of [undefined,'Bearer social-user']){
     const response=await fetch(base+path,{method,headers:{'x-preview-token':secret,origin:base,...(authorization?{authorization}:{})},body});
     assert.equal(response.status,202);
+    assert.equal(response.headers.get('content-type'),'application/json');
     assert.deepEqual(await response.json(),{path:target,method,authorization:authorization??null,previewToken:null,body:body??''});
    }
   }

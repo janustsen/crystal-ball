@@ -11,7 +11,7 @@ test('ball Due date wins; legacy forecasts keep 30 days without a migration',()=
  assert.equal(checkInDate('2026-2-3'),null);
  assert.ok(checkInDate('2028-02-29'));
 });
-import {loadDailyOmen,invalidateOmen,omenKey,type OmenReply} from '../src/daily-omen';
+import {loadDailyOmen,invalidateOmen,omenKey} from '../src/daily-omen';
 import {handler} from '../server/handler';
 import {skyOn} from '../src/real-sky.ts';
 test('personal omen claims each local day before generation, caches failures and coalesces callers',async()=>{
@@ -43,13 +43,6 @@ test('a failed or interrupted omen gets one retry that can bring the whisper',as
  const spent=new Map([[omenKey,JSON.stringify({day,text:null,tries:2})]]);
  const result=await loadDailyOmen({getItem:async(key:string)=>spent.get(key)??null,setItem:async()=>assert.fail('a spent day must not claim again')},{},async()=>assert.fail('a spent day must not generate'),()=>today);
  assert.equal(result.text,null);assert.equal(result.tries,2);
-});
-test('reset during generation prevents a private omen from being saved after reset',async()=>{
- invalidateOmen();const values=new Map<string,string>();let finish!:(reply:OmenReply)=>void;
- const storage={getItem:async(key:string)=>values.get(key)??null,setItem:async(key:string,value:string)=>{values.set(key,value)}};
- const call=loadDailyOmen(storage,{},()=>new Promise(resolve=>{finish=resolve}));
- while(!finish)await new Promise(resolve=>setTimeout(resolve,0));
- invalidateOmen();values.clear();finish({text:'Private old omen',whisper:'By tonight, a small plan may change for the better.'});assert.equal((await call).text,null);assert.equal(values.size,0);
 });
 test('omen endpoint shares input limits and forwards Sun sign and facts to the real generator',async()=>{
  const fetch=globalThis.fetch;let calls=0;

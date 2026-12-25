@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
-import {identity,yearRecap} from '../src/recap';
+import {identity,yearRecap,plural} from '../src/recap';
 import {skyPrompts} from '../src/social-policy';
 import type {Prediction} from '../src/types';
 
@@ -17,7 +17,6 @@ test('year recap counts readings, themes, golden finds and Yes check-ins without
   reading('d','2025-07-01T12:00:00Z','Will I find love?',{golden:true,outcome:'yes'}),
  ],2026);
  assert.deepEqual(recap,{year:2026,readings:3,themes:[{theme:'love',count:2},{theme:'work',count:1}],golden:1,yes:2});
- assert.ok(!('accuracy' in recap));
  assert.equal(yearRecap([],2026).readings,0);
 });
 
@@ -77,21 +76,26 @@ test('a private room preserves its shelf for free owners and requires Plus only 
 });
 
 
-test('History retains completed recaps across year rollover, with Plus gating for every year',()=>{
+function yearRecapScreen(state:unknown,now:string){
  const module={exports:{} as any};
- const state={plus:true,history:[reading('a','2026-03-01T12:00:00Z','Will I find love?',{golden:true,outcome:'yes'}),reading('b','2025-06-01T12:00:00Z','Will I get the job?')]};
  const element=(type:any,props:any)=>({type,props:props??{}});
  const imports:Record<string,any>={
   'react/jsx-runtime':{jsx:element,jsxs:element},'react-native':{},'./Surface':{Surface:'Surface'},'./ui':{styles:{},colors:{}},
-  './store':{useStore:()=>({state})},'./social-policy':{skyPrompts},'./recap':{yearRecap,identity},
+  './store':{useStore:()=>({state})},'./social-policy':{skyPrompts},'./recap':{yearRecap,identity,plural},
  };
  const code=ts.transpileModule(readFileSync(new URL('../src/YearRecap.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
- const January2027=new Proxy(Date,{construct:(target,args)=>Reflect.construct(target,args.length?args:['2027-01-01T12:00:00Z'])});
- runInNewContext(code,{module,exports:module.exports,Date:January2027,require:(name:string)=>imports[name]});
+ const Frozen=new Proxy(Date,{construct:(target,args)=>Reflect.construct(target,args.length?args:[now])});
+ runInNewContext(code,{module,exports:module.exports,Date:Frozen,require:(name:string)=>imports[name]});
  const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...nodes(node.props.children)];
+ return {YearRecap:module.exports.YearRecap,nodes};
+}
+
+test('History retains completed recaps across year rollover, with Plus gating for every year',()=>{
+ const state={plus:true,history:[reading('a','2026-03-01T12:00:00Z','Will I find love?',{golden:true,outcome:'yes'}),reading('b','2025-06-01T12:00:00Z','Will I get the job?')]};
+ const {YearRecap,nodes}=yearRecapScreen(state,'2027-01-01T12:00:00Z');
  const text=(node:any):string=>node==null?'':typeof node!=='object'?String(node):Array.isArray(node)?node.map(text).join(''):(node.props.title??'')+text(node.props.children);
  let upgrades=0;
- const render=()=>module.exports.YearRecap({onPlus:()=>upgrades++,onShare:()=>{}});
+ const render=()=>YearRecap({onPlus:()=>upgrades++,onShare:()=>{}});
  let tree=render();
  assert.match(text(tree),/The Hopeful Romantic/);
  assert.equal(nodes(tree).filter(n=>n.props.testID==='year-recap-share').length,0,'sharing the year waits for December');
@@ -113,16 +117,10 @@ test('History retains completed recaps across year rollover, with Plus gating fo
 });
 
 test('In December, Plus can share the current year in the Ball',()=>{
- const module={exports:{} as any};
  const state={plus:true,history:[reading('a','2026-03-01T12:00:00Z','Will I get the job?'),reading('b','2025-06-01T12:00:00Z','Will I find love?')]};
- const element=(type:any,props:any)=>({type,props:props??{}});
- const imports:Record<string,any>={'react/jsx-runtime':{jsx:element,jsxs:element},'react-native':{},'./Surface':{Surface:'Surface'},'./ui':{styles:{},colors:{}},'./store':{useStore:()=>({state})},'./social-policy':{skyPrompts},'./recap':{yearRecap,identity}};
- const code=ts.transpileModule(readFileSync(new URL('../src/YearRecap.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
- const December2026=new Proxy(Date,{construct:(target,args)=>Reflect.construct(target,args.length?args:['2026-12-10T12:00:00Z'])});
- runInNewContext(code,{module,exports:module.exports,Date:December2026,require:(name:string)=>imports[name]});
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...nodes(node.props.children)];
+ const {YearRecap,nodes}=yearRecapScreen(state,'2026-12-10T12:00:00Z');
  let shared=0;
- const render=()=>nodes(module.exports.YearRecap({onPlus:()=>{},onShare:()=>shared++})).filter(n=>n.props.testID==='year-recap-share');
+ const render=()=>nodes(YearRecap({onPlus:()=>{},onShare:()=>shared++})).filter(n=>n.props.testID==='year-recap-share');
  const buttons=render();
  assert.equal(buttons.length,1,'only the current year is shared');
  buttons[0].props.onPress();assert.equal(shared,1);

@@ -2,10 +2,9 @@ import {View} from 'react-native';
 import {Action,CardHeader,RowLink,colors,styles,Txt} from './ui';
 import {useStore} from './store';
 import {skyPrompts} from './social-policy';
-import {identity,yearRecap} from './recap';
+import {identity,plural,yearRecap} from './recap';
 import {Surface} from './Surface';
 
-const plural=(n:number,word:string)=>`${n} ${word}${n===1?'':'s'}`;
 // "Your year in the Ball" opens for sharing in December.
 export function YearRecap({onPlus,onShare}:{onPlus:()=>void;onShare:()=>void}){
  const {state}=useStore(),now=new Date(),currentYear=now.getFullYear(),december=now.getMonth()===11;

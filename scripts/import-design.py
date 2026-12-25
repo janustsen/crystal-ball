@@ -27,14 +27,6 @@ stand=re.sub(r'<svg[^>]+>','<svg x="36" y="184" width="128" height="36.6" viewBo
 art='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 225"><defs><radialGradient id="glass"><stop stop-color="#382919"/><stop offset=".8" stop-color="#1a120c"/><stop offset="1" stop-color="#060402"/></radialGradient><clipPath id="sphere"><circle cx="100" cy="100" r="99"/></clipPath></defs><circle cx="100" cy="100" r="100" fill="url(#glass)"/><g clip-path="url(#sphere)" opacity=".65">'+noise+'</g>'+optics+stand+'</svg>'
 pathlib.Path('src/orbArtwork.ts').write_text('// Glass and brass artwork from the authorized design export.\nexport const orbArtwork = '+json.dumps(art)+';\n')
 
-icons={}
-for item in re.findall(r'<a class="tab[^\"]*"[^>]*>(.*?)</a>',home,re.S):
-    label=re.search(r'<span>(.*?)</span>',item)[1]
-    icons[label]=svg_attrs(re.search(r'<svg.*?</svg>',item,re.S)[0])
-assert set(icons)=={'Home','Explore','History','You'}
-assert all('<a ' not in icon and icon.count('<svg')==1 for icon in icons.values())
-with pathlib.Path('src/designArt.ts').open('a') as f: f.write('export const tabArtwork:Record<string,string> = '+json.dumps(icons)+';\n')
-
 # react-native-svg does not implement turbulence/displacement. Preserve the exact
 # artwork for native through a static PNG instead of silently losing its smoke.
 import subprocess

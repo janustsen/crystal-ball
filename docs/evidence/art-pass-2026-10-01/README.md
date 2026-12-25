@@ -23,7 +23,7 @@ Regressions found and fixed during this pass, kept here as failures:
 
 ## Host load and A/B
 
-Other lanes kept the host load average between 50 and 250 for most of this pass. `scripts/ab-motion.mjs` loads the same build in alternating runs, with and without the art-pass transitions, veils, float and tap effects disabled by injected CSS, so both variants share the load. At load averages between 45 and 160, three rounds matched within noise (for example, reveal 59.5–60.2 fps for art against 60.0–60.2 for plain). Large share spikes hit both variants. Five same-tab pointer taps with squash and sparks measured 59.3–59.7 fps with a 33 ms max; without them, 59.7–60.1 fps.
+Other lanes kept the host load average between 50 and 250 for most of this pass. A one-off A/B probe loaded the same build in alternating runs, with and without the art-pass transitions, veils, float and tap effects disabled by injected CSS, so both variants share the load. At load averages between 45 and 160, three rounds matched within noise (for example, reveal 59.5–60.2 fps for art against 60.0–60.2 for plain). Large share spikes hit both variants. Five same-tab pointer taps with squash and sparks measured 59.3–59.7 fps with a 33 ms max; without them, 59.7–60.1 fps.
 
 At load average 236 the reduced-motion check saw only 9–17 fog draws in the 500 ms after resuming, where it expects at least 29. At load average 37 the same check passed: reduced motion stops drawing and CSS animation, motion resumes, large text keeps both orbs visible, and the approach delay is skipped (`reduced-motion.json`).
 

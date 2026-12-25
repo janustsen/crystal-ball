@@ -1,7 +1,7 @@
 import type {Insight,Prediction} from './types';
 import {suggestedCheckIn} from './retention';
 import {activityTheme,skyPrompts} from './social-policy';
-import {identity,type WeekRecap,type YearRecap} from './recap';
+import {identity,plural,type WeekRecap,type YearRecap} from './recap';
 import {threeLights,type Light} from './three-lights';
 import type {AccountState} from './types';
 
@@ -38,7 +38,6 @@ export function threeLightsCard(state:Pick<AccountState,'sunSign'|'moonSign'|'ri
  return {kind:'three-lights',golden:false,headlines:[],labels:['Your three lights'],footer:'Sun · Moon · Rising',file:'crystal-ball-three-lights.png',lights};
 }
 
-const plural=(n:number,word:string)=>`${n} ${word}${n===1?'':'s'}`;
 const counts=(...parts:(string|false)[])=>parts.filter(Boolean).join(' · ');
 const short=(value:string)=>new Date(`${value}T12:00:00`).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 

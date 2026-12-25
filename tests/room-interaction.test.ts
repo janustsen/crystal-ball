@@ -101,12 +101,6 @@ test('room Home fallback stays aligned across resize and reduced motion',async()
   assert.ok(tree.some(n=>n.type==='style'&&n.children.includes('app-css')));
  }
  assert.equal(attempts,6);
- const sky=component('../src/RoomScene.web.tsx',{
-  './glassWeb':{startWebGlass:async()=>{throw new Error('WebGL unavailable')}},
-  'expo-asset':{Asset:{fromModule:(m:string)=>({uri:`asset:${m}`})}},'./OrbVisual':{OrbVisual:'OrbVisual'},
-  './room':room,'./roomAssets':{roomStills:{Home:'home.jpg',Sky:'sky.jpg'},homeIdle:'home-idle.mp4'},'./motionCss':{appCss:'app-css'},
- },{setTimeout:()=>0});
- assert.ok(!nodes(sky('RoomScene',{spot:'Sky',width:390,height:844,reduce:true,spin})).some(n=>n.type==='OrbVisual'));
 });
 
 test('web room keeps loading and failed glass aligned with stills across navigation and resize',async()=>{

@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {allRows} from '../src/social-pagination.ts';
-import type {AccountState} from '../src/types.ts';
 
 test('loadSocial includes every capped collection and recovers an unpaid forecast after row 1000',async t=>{
  const resources={reactions:'circle_reactions',seals:'sealed_forecasts',schools:'schools',requests:'circle_inbox',moments:'circle_moments',glows:'circle_glows',forecasts:'circle_forecasts',votes:'circle_vote_tallies',receivedSeals:'sealed_inbox'};

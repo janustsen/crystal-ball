@@ -3,11 +3,10 @@ import {AppState,View} from 'react-native';
 import {Action,CardHeader,Txt,colors,styles} from './ui';
 import {useStore} from './store';
 import {skyPrompts} from './social-policy';
-import {identity,weekRecap} from './recap';
+import {identity,plural,weekRecap} from './recap';
 import {Surface} from './Surface';
 import {localDay,watchLocalDay} from './retention';
 
-const plural=(n:number,word:string)=>`${n} ${word}${n===1?'':'s'}`;
 // "Your week in the Ball": free, counts only, the seven days ending today.
 export function WeekRecap({onAsk,onShare}:{onAsk:(question:string)=>void;onShare:()=>void}){
  // The window follows the local day even while History stays open across midnight.

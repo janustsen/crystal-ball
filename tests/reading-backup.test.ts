@@ -23,6 +23,7 @@ const {plans,packs}=billing;
 
 const stamp=(n:number)=>`2026-10-04T00:00:00.${String(n).padStart(6,'0')}Z`;
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
 function hooks(effectsEnabled=true){
  const slots:any[]=[],effects:(()=>void)[]=[];let cursor=0;
  const react={
@@ -104,7 +105,6 @@ for(const friend of [false,true])test(`${friend?'friend':'personal'} retry keeps
   '../src/questions':{validateAnswer:()=>{},factLabels:{}},
   '../src/api':{webReadingVisitor:()=>false,request:async(action:string,_q:string,_facts:any,_friend:boolean,_signal:any,_context:any,_consent:string,key:string)=>({kind:'ok',value:action==='predict'?attempt(key):{topic:'learning',provided:{},cards:[{id:'goal',question:'Your goal?',options:['Learn'],remember:false}]}})},
  },f.warnings);
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
  const render=()=>nodes(h.render(app.default));
  render().find(n=>n.props.testID==='open-sky').props.onPress();
  render().find(n=>n.type==='Social').props.onAsk('Will we learn?',friend,friend?{id:'friend'}:undefined);
@@ -225,7 +225,6 @@ for(const purchaseMode of ['store','mock'])test(`Plus labels match ${purchaseMod
   '../src/purchases':{purchaseMode},'../src/questions':{factLabels:{}},
   '../src/api':{webReadingVisitor:()=>false},
  },f.warnings);
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
  const render=()=>nodes(h.render(app.default));
  const label=purchaseMode==='mock'?'Plus · test':'Plus';
  assert.equal(render().filter(n=>n.children.includes(label)).length,1);
@@ -337,7 +336,6 @@ test('Plans refreshes trial eligibility after reopen, purchase, restore and owne
   '../src/purchases':{purchaseMode:'store',storeAvailable:true,storeOffers:()=>new Promise(resolve=>pending.push(resolve)),buy:()=>new Promise(resolve=>{finishPurchase=()=>resolve('purchased')}),restore:()=>new Promise(resolve=>{finishRestore=()=>resolve({})})},
   '../src/api':{webReadingVisitor:()=>false,syncStoreBalance:async()=>({})},
  },[]);
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
  const render=()=>nodes(h.render(app.default));
  const trial=()=>render().some(n=>n.children.some((c:any)=>typeof c==='string'&&c.startsWith('Weekly starts with a 3-day free trial')));
  const settle=async(eligible:boolean)=>{assert.ok(pending.length);pending.shift()!([{kind:'weekly',price:'$1.99',trial:eligible,pkg:{}}]);await tick()};
@@ -401,7 +399,6 @@ for(const mode of ['personal','person','friend'])test(`${mode} Ask defers uncert
    predicts++;if(next==='empty')return {kind:'error',message:billing.noReadings};throw new Error('response lost');
   }},
  },[],{Error});
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
  const render=()=>nodes(h.render(app.default));
  const press=async(match:(n:any)=>boolean)=>{render().find(match).props.onPress();await tick()};
  const plansOpen=()=>render().some(n=>n.children.some((c:any)=>c==='Choose your next chapter.'));
@@ -463,7 +460,6 @@ test('web quota refusals including pending browser reservations preserve eligibi
   '../src/questions':{validateAnswer:()=>{},factLabels:{}},
   '../src/api':{webReadingVisitor:()=>true,webReadingSpent:()=>spent,spendWebReading:()=>{spent=true},webReadingProof:async()=>({}),request:async(action:string)=>action==='predict'?outcomes[predicts++]:{kind:'ok',value:{topic:'learning',provided:{},cards:[{id:'goal',question:'Your goal?',options:['Learn'],remember:false}]}}},
  },f.warnings);
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
  const render=()=>nodes(h.render(app.default));
  const ask=async()=>{
   render().find(n=>n.props.testID==='close-flow')?.props.onPress();
@@ -520,7 +516,6 @@ test('DailyOmen saves a displayed whisper after the balance archive lock release
  const applying=renderStore().applyBalance({owner:'owner',asOf:stamp(1),plus:false,plusUntil:null,packs:0,used:0,day});
  await writing;
  finish({day,text:'A little starlight invites a fresh beginning.',whisper,tries:1});await tick();
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
  assert.equal(renderStore().backupBusy,true);
  assert.ok(nodes(renderOmen()).some(n=>n.props.testID==='omen-whisper'));
  assert.equal(renderStore().state.whispers,undefined);
@@ -607,21 +602,7 @@ for(const exit of ['close','another','plans','tab'])test(`leaving the notificati
  const h=hooks();t.after(()=>h.unmount());let jump!:(section:string)=>void;const foreground:((state:string)=>void)[]=[];
  let state:any={onboardingDone:true,ladder:{asked:20,opened:ladder.ladder.map(l=>l.feature)},ageConfirmed:true,sunSign:null,facts:{},history:[],plus:true,reduceMotion:true,usage:{day:'2026-10-07',count:0},credits:99};
  const reading={id:'reading',question:'Will I learn?',headline:'You will learn.',createdAt:'2026-10-07T12:00:00',dueDate:'2026-11-07',label:'Speculative',why:'',facts:{},sources:[],assumptions:[],friend:true};
- const app=load('../app/index.tsx',{
-  react:h.react,'react-native':{Platform:{OS:'ios'},AccessibilityInfo:{isReduceMotionEnabled:async()=>false,addEventListener:()=>({remove(){}})},BackHandler:{addEventListener:()=>({remove(){}})},AppState:{addEventListener:(_type:string,listener:(state:string)=>void)=>{foreground.push(listener);return {remove(){}}}}},
-  'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0,bottom:0})},'expo-router':{useLocalSearchParams:()=>({}),router:{setParams(){}}},
-  '../src/store':{useStore:()=>({state,ready:true,backupBusy:false,remaining:99,update:(fn:any)=>{state=fn(state)},savePrediction:async()=>{state={...state,history:[reading]}}})},
-  '../src/notify':{scheduleRitual:async()=>{},watchRitualTaps:()=>()=>{}},
-  '../src/profile':profile,'../src/retention':retention,'../src/ritual':ritual,'../src/billing':billing,
-  '../src/ui':{colors:{},fonts:{},styles:{}},'../src/Home':homeMock(h.react),'../src/AskBall':askBallMock(h.react),'../src/useDelight':{useDelight(){}},
-  '../src/social-policy':{accountSocialProfile:()=>({}),readingIdentity:(value:any)=>value,activityTheme:()=>'learning'},
-  '../src/social':{syncSocialProfile:async()=>{},friendForecast:async()=>reading,checkInCircles:async()=>{}},
-  '../src/native':{watchCheckIns:()=>()=>{},haptic(){}},'../src/SocialPush':{watchSocialPushes:(fn:any)=>{jump=fn;return ()=>{}}},
-  '../src/SocialScreen':{Social:'Social'},'../src/DailyRitual':{NotifyOffer:'NotifyOffer'},
-  '../src/delight':{narration:()=>null},
-  '../src/purchases':{purchaseMode:'mock'},'../src/api':{webReadingVisitor:()=>false},
- },[]);
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
+ const app=ritualApp(h,()=>({state,ready:true,backupBusy:false,remaining:99,update:(fn:any)=>{state=fn(state)},savePrediction:async()=>{state={...state,history:[reading]}}}),foreground,{friendForecast:async()=>reading},{'../src/SocialPush':{watchSocialPushes:(fn:any)=>{jump=fn;return ()=>{}}}});
  const render=()=>nodes(h.render(app.default));
  const ask=async()=>{
   jump('circles');render().find(n=>n.type==='Social').props.onAsk('Will I learn?',true,{id:'friend'});
@@ -642,7 +623,7 @@ for(const exit of ['close','another','plans','tab'])test(`leaving the notificati
 });
 
 // Shared shallow app for the ritual tests below: real ritual model, stubbed native and social edges.
-function ritualApp(h:ReturnType<typeof hooks>,store:()=>any,foreground:((state:string)=>void)[],social:Record<string,unknown>={}){
+function ritualApp(h:ReturnType<typeof hooks>,store:()=>any,foreground:((state:string)=>void)[],social:Record<string,unknown>={},edges:Record<string,unknown>={}){
  return load('../app/index.tsx',{
   react:h.react,'react-native':{Platform:{OS:'ios'},AccessibilityInfo:{isReduceMotionEnabled:async()=>false,addEventListener:()=>({remove(){}})},BackHandler:{addEventListener:()=>({remove(){}})},AppState:{addEventListener:(_type:string,listener:(state:string)=>void)=>{foreground.push(listener);return {remove(){}}}}},
   'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0,bottom:0})},'expo-router':{useLocalSearchParams:()=>({}),router:{setParams(){}}},
@@ -654,6 +635,7 @@ function ritualApp(h:ReturnType<typeof hooks>,store:()=>any,foreground:((state:s
   '../src/native':{watchCheckIns:()=>()=>{},haptic(){}},'../src/SocialPush':{watchSocialPushes:()=>()=>{}},
   '../src/SocialScreen':{Social:'Social'},'../src/DailyRitual':{NotifyOffer:'NotifyOffer'},'../src/delight':{narration:()=>null},
   '../src/purchases':{purchaseMode:'mock'},'../src/api':{webReadingVisitor:()=>false},
+  ...edges,
  },[]);
 }
 
@@ -670,7 +652,8 @@ test('the day-3 offer still appears once sixty opened days are stored',async t=>
  assert.equal(state.ritual.notify.reoffered,true);assert.equal(state.ritual.counts.optInShown,1);
 });
 
-test('a reading saved while a balance update holds the archive still completes Today',async t=>{
+// An app whose friend reading is saved while a balance update holds the archive.
+async function friendSaveDuringBalance(t:{after:(fn:()=>void)=>void}){
  const f=await fixture(),h=hooks();t.after(()=>h.unmount());const day=new Date().toISOString().slice(0,10);
  const reading={...readings.circleReading(f.card),circleId:undefined,friend:true};
  const balance={owner:'owner',asOf:stamp(1),plus:false,plusUntil:null,packs:5,used:1,day};
@@ -678,8 +661,12 @@ test('a reading saved while a balance update holds the archive still completes T
  // An automatic balance refresh queues behind the reading's save, so the save resolves while the archive is still locked.
  const store=()=>{const s=f.render();return {...s,savePrediction:async(...args:any[])=>{const saving=s.savePrediction(...(args as [any]));void s.applyBalance(balance);render();await saving}}};
  const app=ritualApp(h,store,[],{friendForecast:async()=>reading});
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
  render=()=>nodes(h.render(app.default));
+ return {f,render};
+}
+
+test('a reading saved while a balance update holds the archive still completes Today',async t=>{
+ const {f,render}=await friendSaveDuringBalance(t);
  render().find(n=>n.props.testID==='open-sky').props.onPress();
  render().find(n=>n.type==='Social').props.onAsk('Will we learn?',true,{id:'friend'});
  await render().find(n=>n.props.testID==='look-into-the-future').props.onPress();
@@ -691,14 +678,7 @@ test('a reading saved while a balance update holds the archive still completes T
 });
 
 test('a Plus offer dismissed while a balance update holds the archive stays dismissed',async t=>{
- const f=await fixture(),h=hooks();t.after(()=>h.unmount());const day=new Date().toISOString().slice(0,10);
- const reading={...readings.circleReading(f.card),circleId:undefined,friend:true};
- const balance={owner:'owner',asOf:stamp(1),plus:false,plusUntil:null,packs:5,used:1,day};
- let render!:()=>any[];
- const store=()=>{const s=f.render();return {...s,savePrediction:async(...args:any[])=>{const saving=s.savePrediction(...(args as [any]));void s.applyBalance(balance);render();await saving}}};
- const app=ritualApp(h,store,[],{friendForecast:async()=>reading});
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
- render=()=>nodes(h.render(app.default));
+ const {f,render}=await friendSaveDuringBalance(t);
  const ask=async()=>{render().find(n=>n.props.testID==='close-flow')?.props.onPress();render().find(n=>n.props.testID==='open-sky').props.onPress();render().find(n=>n.type==='Social').props.onAsk('Will we learn?',true,{id:'friend'});await render().find(n=>n.props.testID==='look-into-the-future').props.onPress()};
  await ask();
  assert.equal(f.render().backupBusy,true);
@@ -735,7 +715,6 @@ test('a tapped answer holds its highlight, ignores repeat taps and drops when Ba
    predicts++;return new Promise(()=>{});
   }},
  },[],{Error,setTimeout:(fn:()=>void,ms:number)=>{if(ms!==motion.pick)return 0;timers.set(++ids,fn);return ids},clearTimeout:(id:number)=>timers.delete(id)});
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
  const render=()=>nodes(h.render(app.default));
  const shows=(text:string)=>render().some(n=>n.children.includes(text));
  const press=async(testID:string)=>{render().find(n=>n.props.testID===testID).props.onPress();await tick();render()};
@@ -775,7 +754,6 @@ for(const mode of ['success','refused','store'] as const)test(`Year ahead shelf 
   './reading-history':readings,'./retention':retention,'./year-ahead':yearAhead,'./uuid':{uuid:()=>crypto.randomUUID()},
   './ui':{Action:'Action',CardHeader:'CardHeader',Txt:'Txt',colors:{},styles:{}},'./Surface':{Surface:'Surface'},'./OrbVisual':{OrbVisual:'OrbVisual'},
  },[],{React:h.react,Error});
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
  const render=()=>nodes(h.render(()=>component.YearAheadShelf({onOpen(){}})));
  const buy=render().find(n=>n.props.testID==='year-ahead-buy');
  if(mode==='store'){assert.equal(buy,undefined);assert.ok(render().some(n=>n.children.includes('Coming soon to the App Store.')));return}
@@ -831,7 +809,6 @@ for(const mode of ['refresh','account-change','save-failure','entitlement-loss']
   './reading-history':readings,'./retention':retention,'./year-ahead':yearAhead,'./uuid':{uuid:()=>crypto.randomUUID()},
   './ui':{Action:'Action',CardHeader:'CardHeader',Txt:'Txt',colors:{},styles:{}},'./Surface':{Surface:'Surface'},'./OrbVisual':{OrbVisual:'OrbVisual'},
  },[],{React:h.react,Error});
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
  const render=()=>nodes(h.render(()=>component.YearAheadShelf({onOpen(){}})));
  const notice=()=>render().find(n=>n.props.testID==='year-ahead-notice')?.children.join('')??'';
  render().find(n=>n.props.testID==='year-ahead-seal').props.onPress();
@@ -872,7 +849,6 @@ for(const outcome of ['purchased','cancelled','pending','failed','sync-failed'])
   '../src/purchases':{purchaseMode:'store',storeAvailable:true,storeOffers:async()=>[{kind:'weekly',price:'$4.99',trial:true,pkg:{product:{price:4.99}}}],buy:async()=>{if(outcome==='failed')throw new Error('store offline');return new Promise(resolve=>{finishPurchase=resolve})}},
   '../src/api':{webReadingVisitor:()=>false,syncStoreBalance:async()=>{syncs++;if(outcome==='sync-failed')throw new Error('server offline');return {plus:true,packs:5}}},
  },[]);
- const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...node.children.flatMap(nodes)];
  const render=()=>nodes(h.render(app.default));
  render().find(n=>n.props.testID==='view-plans').props.onPress();render();await tick();render();
  render().find(n=>n.props.label==='Continue with Plus').props.onPress();await tick();
