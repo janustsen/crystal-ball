@@ -272,3 +272,9 @@ test('any doubt about the server copy sends everything',async t=>{
  server.rows.delete(`owner-a/${readingAt(0).id}`);await upload(state);assert.equal(server.sent.length,4);
  await upload(more);assert.deepEqual(server.sent,[readingAt(9).id]);
 });
+
+test('removing readings from a large archive keeps every request URL under the server limit',async t=>{
+ const {server,upload}=backupServer(t);
+ for(const count of [0,1,150,151,300,1000]){await upload(owned(1000));await upload(owned(count));}
+ assert.ok(server.longestUrl<8000,`${server.longestUrl}`);
+});

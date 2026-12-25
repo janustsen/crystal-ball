@@ -91,9 +91,15 @@ export async function mirror(state:AccountState,client:SupabaseClient|null=supab
  const readings=Object.fromEntries(state.history.map(p=>[p.id,fingerprint(p)]));
  const send=async(history:Prediction[])=>{if(history.length){const result=await client.from('predictions').upsert(history.map(p=>({id:p.id,user_id,payload:p,created_at:p.createdAt})),{onConflict:'user_id,id'});if(result.error)throw result.error;}};
  const removeOthers=async()=>{
-  let removal=client.from('predictions').delete().eq('user_id',user_id);
-  if(state.history.length)removal=removal.not('id','in',`(${state.history.map(p=>p.id).join(',')})`);
-  const removed=await removal;if(removed.error)throw removed.error;
+  // The ids travel in the URL and the server rejects one over 8 KB, so each request covers one slice of the id range.
+  const ids=state.history.map(p=>p.id.toLowerCase()).sort();
+  for(let i=0;i===0||i<ids.length;i+=150){
+   let removal=client.from('predictions').delete().eq('user_id',user_id);
+   if(ids.length)removal=removal.not('id','in',`(${ids.slice(i,i+150).join(',')})`);
+   if(i)removal=removal.gt('id',ids[i-1]);
+   if(i+150<ids.length)removal=removal.lte('id',ids[i+149]);
+   const removed=await removal;if(removed.error)throw removed.error;
+  }
  };
  // Failing to save this only means the next upload sends everything.
  const finish=async(at:string,recheck?:number)=>{try{await AsyncStorage.setItem(uploadedKey,JSON.stringify({owner:user_id,at,recheck,readings} satisfies Uploaded))}catch{}};
