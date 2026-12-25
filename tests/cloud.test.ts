@@ -212,3 +212,82 @@ test('the optional acquisition answer stays on-device when the real archive mirr
  assert.ok(!JSON.stringify(remote.bodies).includes('TikTok'));
  assert.equal((await restoreBackup(empty,client)).heardFrom,undefined);
 });
+
+// A server that honours the filters backup relies on, and a phone storage that survives restarts.
+function backupServer(t:{after:(fn:()=>void)=>void}){
+ const disk=new Map<string,string>();
+ Object.assign(globalThis,{window:{localStorage:{getItem:(k:string)=>disk.get(k)??null,setItem:(k:string,v:string)=>void disk.set(k,v),removeItem:(k:string)=>void disk.delete(k)}}});
+ t.after(()=>{delete (globalThis as any).window});
+ const server={disk,owner:'owner-a',knowledge:new Map<string,any>(),rows:new Map<string,any>(),sent:[] as string[],requests:0,longestUrl:0,lose:-1};
+ const client=createClient('https://backup.invalid','test-key',{auth:{persistSession:false,autoRefreshToken:false},global:{fetch:async(input,init)=>{
+  const url=new URL(String(input)),method=init?.method??'GET',query=(key:string)=>url.searchParams.getAll(key),owner=query('user_id')[0]?.slice(3),body=init?.body?JSON.parse(String(init.body)):null;
+  server.requests++;server.longestUrl=Math.max(server.longestUrl,String(input).length);
+  let answer:unknown=null;
+  if(url.pathname.endsWith('knowledge')){
+   if(method==='POST')server.knowledge.set(body.user_id,body);
+   else{const row=server.knowledge.get(owner),match=row&&query('updated_at')[0]===`eq.${row.updated_at}`;if(match&&method==='PATCH')Object.assign(row,body);answer=match?[{updated_at:row.updated_at}]:[]}
+  }else if(method==='POST')for(const row of body){server.sent.push(row.id);server.rows.set(`${row.user_id}/${row.id}`,row.payload)}
+  else for(const key of server.rows.keys()){
+   const [user,id]=key.split('/');
+   if(user===owner&&query('id').every(f=>f.startsWith('not.in.')?!f.slice(8,-1).split(',').includes(id):f.startsWith('gt.')?id>f.slice(3):id<=f.slice(4)))server.rows.delete(key);
+  }
+  if(server.lose--===0)throw new TypeError('connection lost');
+  return answer?Response.json(answer):new Response(null,{status:204});
+ }}});
+ client.auth.getSession=async()=>({data:{session:{user:{id:server.owner,is_anonymous:false},access_token:'test-token'} as Session},error:null});
+ const stored=(owner:string)=>[...server.rows].filter(([key])=>key.startsWith(`${owner}/`)).map(([,payload])=>payload).sort((a,b)=>a.id<b.id?-1:1);
+ return {server,upload:async(state:AccountState)=>{server.sent=[];server.requests=0;
+  // A JSON round trip per upload stands in for an app restart: nothing may depend on what is still in memory.
+  const phone=JSON.parse(JSON.stringify(state)) as AccountState;await mirror(phone,client);
+  assert.deepEqual(stored(server.owner),[...phone.history].sort((a,b)=>a.id<b.id?-1:1));assert.deepEqual(server.knowledge.get(server.owner).facts,phone.facts);
+  // Stamps are milliseconds; a real upload never fits two in one.
+  await new Promise(resolve=>setTimeout(resolve,2));
+ }};
+}
+const readingAt=(i:number)=>({...reading,id:`${(i*7919%65536).toString(16).padStart(8,'0')}-1234-1234-1234-123456789abc`});
+const owned=(count:number,owner='owner-a'):AccountState=>({...empty,facts:{practice:'daily'},backupOwner:owner,history:Array.from({length:count},(_,i)=>readingAt(i))});
+
+test('an upload sends only the readings that changed since the last confirmed one',async t=>{
+ const {server,upload}=backupServer(t);let state=owned(365);
+ await upload(state);assert.equal(server.sent.length,365);
+ await upload({...state,reduceMotion:true});assert.deepEqual(server.sent,[]);assert.equal(server.requests,1);
+ state={...state,history:[readingAt(400),...state.history]};await upload(state);assert.deepEqual(server.sent,[readingAt(400).id]);
+ state={...state,history:state.history.map((p,i)=>i===5?{...p,outcome:'yes' as const}:p)};await upload(state);assert.deepEqual(server.sent,[state.history[5].id]);
+ state={...state,history:state.history.slice(3)};await upload(state);assert.deepEqual(server.sent,[]);
+ await upload({...state,facts:{},history:[]});assert.deepEqual(server.sent,[]);
+});
+
+test('any doubt about the server copy sends everything',async t=>{
+ const {server,upload}=backupServer(t);const state=owned(4),more={...state,history:[readingAt(9),...state.history]};
+ await upload(state);
+ for(let lose=0;lose<2;lose++){server.lose=lose;await assert.rejects(upload(more));server.lose=-1;await upload(state);assert.equal(server.sent.length,4,`lost answer ${lose}`)}
+ const thisPhone=server.disk.get('crystal-ball-uploaded')!;
+ server.disk.clear();await upload(more);assert.equal(server.sent.length,5,'another or reinstalled phone');
+ server.disk.set('crystal-ball-uploaded',thisPhone);await upload(state);assert.equal(server.sent.length,4,'the first phone again');
+ for(const unreadable of ['{','null','{"owner":"owner-a"}']){server.disk.set('crystal-ball-uploaded',unreadable);await upload(state);assert.equal(server.sent.length,4,unreadable)}
+ server.owner='owner-b';await upload(owned(2,'owner-b'));assert.equal(server.sent.length,2,'another account');
+ server.owner='owner-a';await upload(state);assert.equal(server.sent.length,4,'back again');
+ // One more full upload once a request that seemed lost can no longer arrive; then only changes again.
+ const last=JSON.parse(server.disk.get('crystal-ball-uploaded')!);server.disk.set('crystal-ball-uploaded',JSON.stringify({...last,recheck:last.recheck-61000}));
+ server.rows.delete(`owner-a/${readingAt(0).id}`);await upload(state);assert.equal(server.sent.length,4);
+ await upload(more);assert.deepEqual(server.sent,[readingAt(9).id]);
+});
+
+test('everything is sent again a day after the last full upload, which repairs a server that silently differs',async t=>{
+ const {server,upload}=backupServer(t),key='crystal-ball-uploaded',state=owned(4);
+ const marker=()=>JSON.parse(server.disk.get(key)!),age=(ms:number)=>server.disk.set(key,JSON.stringify({...marker(),full:marker().full+ms,recheck:undefined}));
+ await upload(state);age(-23*3600000);const full=marker().full;
+ for(const history of [[readingAt(9),...state.history],state.history]){await upload({...state,history});assert.ok(server.sent.length<2);assert.equal(marker().full,full,'a small upload keeps the time of the last full one')}
+ for(const ms of [-3600001,49*3600000]){
+  age(ms);server.rows.delete(`owner-a/${readingAt(0).id}`);server.rows.set(`owner-a/${readingAt(8).id}`,readingAt(8));
+  await upload(state);assert.equal(server.sent.length,4);assert.ok(Math.abs(Date.now()-marker().full)<60000);
+  await upload(state);assert.deepEqual(server.sent,[]);
+ }
+ for(const damage of [{full:undefined},{full:'soon'},{full:null},{readings:true},{readings:1},{readings:[]}]){server.disk.set(key,JSON.stringify({...marker(),...damage}));await upload(state);assert.equal(server.sent.length,4,JSON.stringify(damage))}
+});
+
+test('removing readings from a large archive keeps every request URL under the server limit',async t=>{
+ const {server,upload}=backupServer(t);
+ for(const count of [0,1,150,151,300,1000]){await upload(owned(1000));await upload(owned(count));}
+ assert.ok(server.longestUrl<8000,`${server.longestUrl}`);
+});
