@@ -1,3 +1,5 @@
+import {PublicError} from '../src/public-error.ts';
+import {matchesAuthorization} from './authorization.ts';
 import {serverRpcs,type ServerRpc} from './rpc.ts';
 import {assignEdition,isStyle} from '../src/delight.ts';
 import {noReadings,packReadings,packs,plans,plusEntitlement,readingsLeft,validBalance,type Balance} from '../src/billing.ts';
@@ -5,7 +7,7 @@ import type {Prediction} from '../src/types.ts';
 import {isAskId,maxAskBonuses} from '../src/ball-asks.ts';
 import {askBonuses} from '../src/billing.ts';
 type Env=(key:string)=>string|undefined;
-export class BillingError extends Error{constructor(message:string,readonly status:number){super(message)}}
+export class BillingError extends PublicError{constructor(message:string,readonly status:number){super(message)}}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const periodDays={week:7,month:30,year:365};
 export const plusStyles='Ball and card styles are a Plus extra.';
@@ -36,7 +38,7 @@ export function billing(env:Env){
   const value=await response.json().catch(()=>null);
   if(!response.ok&&/No readings left/.test(value?.message))throw new BillingError(noReadings,402);
   if(!response.ok&&/a Plus extra/.test(value?.message))throw new BillingError(plusStyles,403);
-  if(!response.ok||!validBalance(value))throw new Error('Your reading balance is unavailable. Please try again.');
+  if(!response.ok||!validBalance(value))throw new PublicError('Your reading balance is unavailable. Please try again.');
   return value;
  }
  async function user(request:Request){
@@ -56,7 +58,7 @@ export function billing(env:Env){
   const reading=`ask:${Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')}`;
   const response=await fetch(`${base}/rest/v1/reading_charges?user_id=eq.${encodeURIComponent(viewer)}&reading_id=eq.${encodeURIComponent(reading)}&select=reading_id,uses`,{headers:service,signal:AbortSignal.timeout(5000)});
   const charges=await response.json();
-  if(!response.ok||!Array.isArray(charges))throw new Error('Your reading balance is unavailable. Please try again.');
+  if(!response.ok||!Array.isArray(charges))throw new PublicError('Your reading balance is unavailable. Please try again.');
   const freeRetry=charges.length>0&&(charges[0].uses??1)<2;
   if(!freeRetry&&readingsLeft(await rpc('reading_balance',{viewer}))<=0)throw new BillingError(noReadings,402);
   return reading;
@@ -64,7 +66,7 @@ export function billing(env:Env){
  async function reconcile(viewer:string){
   const secret=env('REVENUECAT_SECRET_KEY');if(!secret)throw new BillingError('Store purchases are not connected yet.',503);
   const response=await fetch(`https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(viewer)}`,{headers:{authorization:`Bearer ${secret}`},signal:AbortSignal.timeout(8000)});
-  if(!response.ok)throw new Error('The App Store could not be checked. Please try again.');
+  if(!response.ok)throw new PublicError('The App Store could not be checked. Please try again.');
   // request_date orders snapshots, so a delayed stale fetch cannot overwrite a newer renewal.
   const json=await response.json();
   return rpc('apply_store_entitlements',{viewer,...storeEntitlements(json.subscriber),...(typeof json.request_date==='string'?{snapshot_at:json.request_date}:{})});
@@ -101,7 +103,7 @@ export function billing(env:Env){
    const response=await fetch(`${base}/rest/v1/${serverRpcs[name]}`,{method:'POST',headers:service,body:JSON.stringify({viewer,target_month:month,...args}),signal:AbortSignal.timeout(5000)});
    const value=await response.json().catch(()=>null);
    if(!response.ok&&/Plus extra/.test(value?.message))throw new BillingError('Chart weather is a Plus extra.',403);
-   if(!response.ok)throw new Error('Chart weather is unavailable. Please try again later.');
+   if(!response.ok)throw new PublicError('Chart weather is unavailable. Please try again later.');
    return value;
   };
   const claim=await call('claim_chart_weather',{});
@@ -125,7 +127,7 @@ export function billingHandler(env:Env){
    if(new URL(request.url).pathname.endsWith('/revenuecat')){
     // RevenueCat sends the dashboard-configured Authorization value verbatim; any event triggers a full reconcile.
     const secret=env('REVENUECAT_WEBHOOK_AUTH');
-    if(!service||!secret||request.headers.get('authorization')!==secret)return reply({message:'Unauthorized.'},401);
+    if(!service||!secret||!matchesAuthorization(request,secret))return reply({message:'Unauthorized.'},401);
     for(const viewer of webhookUsers(await request.json()))await service.reconcile(viewer);
     return reply({ok:true});
    }
@@ -137,6 +139,6 @@ export function billingHandler(env:Env){
    if(body?.action==='askBonus')return reply(await service.askBonus(viewer,body.answered));
    if(body?.action==='simulate')return reply(await service.simulate(viewer,body.kind));
    return reply({message:'Choose a billing action.'},400);
-  }catch(error){return reply({message:error instanceof Error?error.message:'Billing is unavailable.'},error instanceof BillingError?error.status:500)}
+  }catch(error){return reply({message:error instanceof PublicError?error.message:'Billing is unavailable.'},error instanceof BillingError?error.status:500)}
  };
 }

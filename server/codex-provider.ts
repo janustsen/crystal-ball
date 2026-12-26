@@ -6,6 +6,7 @@ import {validatedProvider,type ModelProvider} from './provider.ts';
 export function codexProvider(env:(key:string)=>string|undefined):ModelProvider {
  if(env('NODE_ENV')==='production')throw new Error('Codex inference is development-only.');
  const model=env('CODEX_MODEL')||'gpt-6-luna';
+ if(model.startsWith('-'))throw new Error('CODEX_MODEL must be a model name.');
  return validatedProvider(async(messages,schema)=>{
   const root=resolve('.local/codex-inference');await mkdir(root,{recursive:true});
   const cwd=await mkdtemp(join(root,'request-'));

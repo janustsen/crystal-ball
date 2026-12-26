@@ -1,3 +1,4 @@
+import {matchesAuthorization} from './authorization.ts';
 import {openSky} from './sky.ts';
 import {deliverSocialPushes} from './social-push.ts';
 import {hostedAccounting,requireHostedReady} from './hosted-limits.ts';
@@ -7,7 +8,7 @@ export function scheduledHandler(env:(key:string)=>string|undefined,job:'sky'|'p
  return async(request:Request)=>{
   if(request.method!=='POST')return new Response('Use POST.',{status:405});
   const secret=env('SCHEDULER_SECRET');
-  if(!secret||request.headers.get('authorization')!==`Bearer ${secret}`)return new Response('Unauthorized.',{status:401});
+  if(!secret||!matchesAuthorization(request,`Bearer ${secret}`))return new Response('Unauthorized.',{status:401});
   try{
    if(job==='push')return Response.json(await deliverSocialPushes(env));
    requireHostedReady(env);

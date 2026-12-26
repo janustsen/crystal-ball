@@ -1,3 +1,11 @@
+export function installUrl(value=process.env.EXPO_PUBLIC_INSTALL_URL){
+ if(!value)return;
+ try{
+  const url=new URL(value);
+  if(url.protocol==='https:'&&!url.username&&!url.password)return url.href;
+ }catch{return undefined}
+}
+
 export const missingWebOrigin='Configure the Crystal Ball web origin before sharing a link.';
 // Shared links open the web app, so someone without Crystal Ball can still follow one (and gets one free web reading).
 export function webLink(params:Record<string,string>,origin=process.env.EXPO_PUBLIC_WEB_ORIGIN,development=typeof __DEV__!=='undefined'&&__DEV__):string{

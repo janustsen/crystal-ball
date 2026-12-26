@@ -1,3 +1,4 @@
+import {PublicError} from './public-error.ts';
 import {forecastDueDate} from './due-date.ts';
 import {validBirthday} from './profile.ts';
 import type { Card, Facts, Plan, Topic } from './types.ts';
@@ -41,15 +42,15 @@ const durations:Record<'minutes'|'months',{factors:Record<string,number>;max:num
 export function duration(value:string|undefined,name:string,unit:'minutes'|'months'):number {
  const spec=durations[unit],match=(value||'').trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([a-z]+)?/);
  const factor=match?.[2]===undefined?1:spec.factors[match[2]];
- if(!match||!factor)throw new Error(`Please give ${name} in ${spec.hint}.`);
+ if(!match||!factor)throw new PublicError(`Please give ${name} in ${spec.hint}.`);
  return numeric(String(Number(match[1])*factor),name,0,spec.max);
 }
 export function numeric(value:string|undefined,name:string,min=0,max=1e10):number {
  const n=Number((value||'').replace(/[,$£€]/g,''));
- if(!value?.trim()||!Number.isFinite(n)||n<min||n>max)throw new Error(`Please enter a number for ${name} between ${min} and ${max}.`);
+ if(!value?.trim()||!Number.isFinite(n)||n<min||n>max)throw new PublicError(`Please enter a number for ${name} between ${min} and ${max}.`);
  return n;
 }
-function wholeYears(value:string|undefined){const years=numeric(value,'years',1,50);if(!Number.isInteger(years))throw new Error('Please use a whole number of years between 1 and 50.');return years;}
+function wholeYears(value:string|undefined){const years=numeric(value,'years',1,50);if(!Number.isInteger(years))throw new PublicError('Please use a whole number of years between 1 and 50.');return years;}
 function inflationRate(value:string|undefined){if(/^no\b/i.test(value||''))return 0;const rate=value?.match(/(?:^|\s)(\d+(?:\.\d+)?)\s*%/)?.[1]||(/^[\d.]+$/.test(value||'')?value:undefined);return numeric(rate,'annual inflation (%)',0,20)/100;}
 export function projection(f:Facts):number {
  const years=wholeYears(f.years),rate=numeric(f.return,'growth',0,20)/100;

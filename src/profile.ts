@@ -1,3 +1,4 @@
+import {PublicError} from './public-error.ts';
 import type {AccountState} from './types.ts';
 export function validBirthday(value:string):boolean {
  return /^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value&&value<='9999-12-31'&&value>='1900-01-01'&&value<=new Date().toISOString().slice(0,10);
@@ -45,10 +46,10 @@ export const validPersonName=(name:string)=>/^[\p{L}][\p{L}’'\-]{0,39}$/u.test
 
 
 export function readingAge(birthday?:string,confirmed=false){
- if(birthday!==undefined&&!validBirthday(birthday))throw new Error('Please check your birthday.');
+ if(birthday!==undefined&&!validBirthday(birthday))throw new PublicError('Please check your birthday.');
  const group=ageGroup(birthday);
- if(group==='under13')throw new Error('Crystal Ball is for ages 13 and up.');
- if(group==='unknown'&&confirmed!==true)throw new Error('Please confirm you’re 13 or older.');
+ if(group==='under13')throw new PublicError('Crystal Ball is for ages 13 and up.');
+ if(group==='unknown'&&confirmed!==true)throw new PublicError('Please confirm you’re 13 or older.');
  return group==='unknown'?'teen':group;
 }
 export function canRead(state:Pick<AccountState,'birthday'|'ageConfirmed'|'onboardingDone'|'onboardingBlocked'>):boolean {
