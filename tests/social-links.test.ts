@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sealedLink,webAddress,webLink} from '../src/social-links';
+import {installUrl,sealedLink,webAddress,webLink} from '../src/social-links';
 
 test('sealed links use HTTPS on native and web and round-trip their token',()=>{
  const token='a token & another?';
@@ -28,4 +28,10 @@ test('invite and friend links open the same web origin, and cards print its addr
  assert.equal(webAddress('https://crystal.example/ignored',false),'crystal.example');
  assert.equal(webAddress('',false),'');
  assert.equal(webAddress('crystalball://',false),'');
+});
+
+test('install links only use configured HTTPS destinations',()=>{
+ const store='https://apps.apple.com/app/example?id=1';
+ assert.equal(installUrl(store),store);
+ for(const value of ['','invalid','http://store.example','custom://app','https://','https://user@store.example'])assert.equal(installUrl(value),undefined);
 });

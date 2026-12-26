@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {appleFixture,nativeToken} from './apple-fixture';
+import {handler} from '../server/handler';
 import {appleJwt} from '../server/apple-jwt';
 import {deleteAccountHandler} from '../server/delete-account';
 import {scheduledHandler} from '../server/scheduled';
@@ -37,12 +38,19 @@ test('APNs sends the original generic payload directly with Apple credentials',a
 test('scheduler rejects missing, ordinary-user and wrong secrets before touching any service',async()=>{
  for(const job of ['sky','push'] as const){
   const handle=scheduledHandler(key=>key==='SCHEDULER_SECRET'?'cron-only':undefined,job);
-  for(const authorization of ['', 'Bearer anon-session','Bearer wrong'])assert.equal((await handle(new Request('https://local',{method:'POST',headers:{authorization}}))).status,401);
+  for(const authorization of ['', 'Bearer anon-session','Bearer wrong','Bearer cron-onlY'])assert.equal((await handle(new Request('https://local',{method:'POST',headers:{authorization}}))).status,401);
   assert.equal((await handle(new Request('https://local'))).status,405);
+  // With valid authorization the unconfigured job reaches its configuration check.
+  assert.equal((await handle(new Request('https://local',{method:'POST',headers:{authorization:'Bearer cron-only'}}))).status,503);
  }
 });
 
-test('deletion checks account ownership, revokes Apple, then hard-deletes only that account',async()=>{
+test('deletion checks account ownership, revokes Apple, then hard-deletes only that account',async t=>{
+ const decode=globalThis.atob;
+ t.mock.method(globalThis,'atob',(value:string)=>{
+  if(value.length%4)throw new Error('Missing base64 padding');
+  return decode(value);
+ });
  const calls:string[]=[];let sub='apple-owner',revokes=true,deleted=true;
  const handle=deleteAccountHandler(env,async(input,init)=>{
   const url=String(input);calls.push(url);
@@ -82,4 +90,31 @@ test('production-mode preview config stays available without the explicit releas
   assert.deepEqual(config({config:{name:'preview'}}),{name:'preview'});
   process.env.CRYSTAL_BALL_RELEASE='true';assert.throws(()=>config({config:{}}),/Release requires EXPO_PUBLIC_SUPABASE_URL/);
  }finally{process.env=before;}
+});
+
+test('social errors hide database details and preserve validation feedback',async t=>{
+ const serve=handler(env);
+ t.mock.method(globalThis,'fetch',async(url:string)=>url.endsWith('/auth/v1/user')?Response.json({id:user}):Response.json({message:'internal database detail'},{status:400}));
+ const profile=async(ageBand:string)=>(await serve(new Request('https://local/social',{method:'POST',headers:{authorization:'Bearer session'},body:JSON.stringify({action:'profile',ageBand,sunSign:null})}))).json();
+ assert.equal((await profile('invalid')).message,'Please check your profile.');
+ assert.equal((await profile('adult')).message,'The shared sky is unavailable.');
+});
+
+test('unexpected service errors stay out of response bodies',async t=>{
+ t.mock.method(globalThis,'fetch',async()=>{throw new Error('internal service detail')});
+ const serve=handler(env);
+ for(const path of ['predict','social','billing']){
+  const response=await serve(new Request('https://local/'+path,{method:'POST',headers:{authorization:'Bearer session'},body:JSON.stringify({action:'predict',question:'Will I finish?',ageConfirmed:true})}));
+  assert.ok(!response.ok);
+  assert.doesNotMatch(await response.text(),/internal service detail/);
+ }
+});
+
+test('reading results hide errors from the model',async()=>{
+ const serve=handler(()=>undefined,{async json(){throw new Error('internal model detail')}});
+ for(const action of ['predict','bond']){
+  const body={action,question:'Will Maya finish?',personName:'Maya',ageConfirmed:true,facts:{context_1:'Practice',horizon:'within 3 months'}};
+  const response=await serve(new Request('https://local/predict',{method:'POST',body:JSON.stringify(body)}));
+  assert.deepEqual(await response.json(),{kind:'error',message:'The mist is too thick. Please ask again.'});
+ }
 });
