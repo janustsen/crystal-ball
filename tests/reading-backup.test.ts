@@ -7,6 +7,7 @@ import ts from 'typescript';
 import * as ladder from '../src/ladder';
 import {askBallMock,homeMock} from './home-mock';
 import * as readings from '../src/reading-history';
+import {installUrl} from '../src/social-links.ts';
 import * as profile from '../src/profile';
 import * as retention from '../src/retention';
 import * as realSky from '../src/real-sky';
@@ -179,7 +180,8 @@ for(const mode of ['save','restore'] as const)for(const restoreFails of [false,t
  const store=load('../src/store.tsx',{
   react:h.react,'react-native':{},'./reading-history':readings,'./profile':profile,
   './api':{serverMetered:true,loadBalance:()=>owner==='anonymous'?pending:Promise.resolve(paidBalance)},
-  './cloud':{anonymousOwner:async()=>owner,mirror:async()=>{if(restoreFails)throw new Error('backup offline')},restoreBackup:async(s:any)=>{if(restoreFails)throw new Error('backup offline');return {...s,backupOwner:owner}},supabase:{auth:{getSession:async()=>({data:{session:{user:{id:owner,is_anonymous:false}}}})}}},
+  './daily-omen':{forgetOmen:async()=>{}},'./omen-widget':{updateOmenWidget:()=>{}},
+  './cloud':{forgetAccountSession:async()=>{owner='signed-out'},anonymousOwner:async()=>owner,mirror:async()=>{if(restoreFails)throw new Error('backup offline')},restoreBackup:async(s:any)=>{if(restoreFails)throw new Error('backup offline');return {...s,backupOwner:owner}},supabase:{auth:{getSession:async()=>({data:{session:{user:{id:owner,is_anonymous:false}}}})}}},
   '@react-native-async-storage/async-storage':{getItem:async(key:string)=>key==='crystal-ball-v1'?disk:null,setItem:async(_key:string,value:string)=>{disk=value}},
   './native':{reopenCheckIn:()=>{}},
  },warnings);
@@ -197,6 +199,16 @@ for(const mode of ['save','restore'] as const)for(const restoreFails of [false,t
   owner='paid';
  });
  if(restoreFails)await assert.rejects(backup,/backup offline/);else await backup;
+ if(mode==='restore'&&restoreFails){
+  assert.equal(owner,'signed-out');
+  finishWeather('Late anonymous weather');await weather;
+  const current=render();assert.equal(current.state.plus,false);assert.equal(current.remaining,0);
+  assert.equal(current.state.chartWeather.text,'Anonymous weather');
+  assert.equal(current.state.balanceSnapshot.owner,'anonymous');
+  await assert.rejects(earlier.savePrediction({id:'old-reading'},{},oldBalance),/account changed/);
+  await tick();assert.equal(JSON.parse(disk).plus,false);
+  return;
+ }
  let current=render();assert.equal(current.state.plus,true);assert.equal(current.remaining,15);
  assert.equal(current.state.chartWeather,undefined);
  finishWeather('Late anonymous weather');await weather;
@@ -863,7 +875,7 @@ for(const outcome of ['purchased','cancelled','pending','failed','sync-failed'])
 test('the install action preserves Apple campaign provider and per-account tokens',async()=>{
  const h=hooks(false),url='https://apps.apple.com/app/id123456789?pt=98765&ct=tiktok_janus&mt=8',opened:string[]=[];
  const screen=load('../src/SocialScreen.tsx',{
-  react:h.react,'react-native':{},'expo-linking':{openURL:async(value:string)=>{opened.push(value)}},'./ui':{Action:'Action'},
+  react:h.react,'react-native':{},'./social-links':{installUrl:()=>installUrl(url)},'expo-linking':{openURL:async(value:string)=>{opened.push(value)}},'./ui':{Action:'Action'},
  },[],{process:{env:{EXPO_PUBLIC_INSTALL_URL:url}}});
  const action=screen.InstallAction({onNotice:()=>assert.fail('the campaign link should open')});
  assert.equal(action.props.label,'Install Crystal Ball');action.props.onPress();await tick();

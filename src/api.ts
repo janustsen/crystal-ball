@@ -77,7 +77,8 @@ async function billing(body:Record<string,unknown>):Promise<Balance>{
  return result;
 }
 export const loadBalance=()=>billing({action:'balance'});
-export const syncStoreBalance=()=>billing({action:'sync'});
+// Called only after the store SDK confirms a purchase or restore.
+export const syncStoreBalance=()=>billing({action:'sync',confirmed:true});
 export const simulatePurchase=(kind:string)=>billing({action:'simulate',kind});
 export const claimAskBonus=(answered:string[])=>billing({action:'askBonus',answered});
 export const saveStyles=(ball:BallStyle,card:CardStyle)=>billing({action:'styles',ball,card});

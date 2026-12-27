@@ -1,3 +1,4 @@
+import * as socialLinks from '../src/social-links.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as ballAsks from '../src/ball-asks';
@@ -53,7 +54,7 @@ function app(onboardingDone=true,history:any[]=[],seal:string|undefined='sealed-
  let sealCursor=0;
  const sealReact={...react,useState:(initial:any)=>{const i=sealCursor++;if(!(i in sealSlots))sealSlots[i]=initial;return [sealSlots[i],(value:any)=>{sealSlots[i]=value}]}};
  const socialModule={exports:{} as any};
- const socialImports:Record<string,any>={react:sealReact,'react-native':{Platform:{OS:'web'},View:'View',Pressable:'Pressable'},'./Surface':{Surface:'Surface'},'./ui':{Action:'Action',Txt:'Txt',Orb:'Orb',styles:{},colors:{}},'./social':{openForecast:async()=>reading.headline},'./api':{webReadingSpent:()=>spent}};
+ const socialImports:Record<string,any>={react:sealReact,'./social-links':socialLinks,'react-native':{Platform:{OS:'web'},View:'View',Pressable:'Pressable'},'./Surface':{Surface:'Surface'},'./ui':{Action:'Action',Txt:'Txt',Orb:'Orb',styles:{},colors:{}},'./social':{openForecast:async()=>reading.headline},'./api':{webReadingSpent:()=>spent}};
  runInNewContext(socialCode,{module:socialModule,exports:socialModule.exports,process:{env:{}},require:(name:string)=>socialImports[name]??{}});
  imports['../src/SocialScreen'].SealedCard=(props:any)=>{sealCursor=0;return react.createElement('SealedCard',props,socialModule.exports.SealedCard(props))};
  const module={exports:{} as any};

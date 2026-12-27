@@ -44,6 +44,10 @@ const optionLabel=(text:string)=>text.replace(/^I(?: have| am|['’]ve|['’]m)?
 export const planTiming={budgetMs:110000};
 // The dates a Love timing reading may name; the model picks one, so the due date stays one the app can check in on.
 export const loveHorizons=['in 2 weeks','in 1 month','in 3 months','in 6 months','in 1 year'];
+function readingIssue(question:string,context:ReadingContext){
+ if(context.timing==='love'&&ageGroup(context.viewerBirthday)!=='adult')return 'Love timing is for adults only.';
+ return personQuestionIssue(question,context.personName);
+}
 const loveTiming=(context:ReadingContext)=>context.timing==='love'&&!context.personName;
 // Whether each card's options directly answer its question on one dimension ("How did your last practice go?" with
 // "Drove 30 miles" does not). One small judge call per card; returns the reasons for cards whose options do not.
@@ -56,7 +60,7 @@ async function answersMismatch(cards:{question:string;options:string[]}[],model:
  return verdicts.flatMap((verdict,i)=>verdict.fits?[]:[`Card ${i+1}: ${verdict.reason}`]);
 }
 export async function makePlan(question:string,known:Facts,model:ModelProvider,context:ReadingContext={},signal?:AbortSignal):Promise<Result<Plan>> {
- const issue=personQuestionIssue(question,context.personName);if(issue)return {kind:'error',message:issue};
+ const issue=readingIssue(question,context);if(issue)return {kind:'error',message:issue};
  const deadline=Date.now()+planTiming.budgetMs,source=model;
  let timer:ReturnType<typeof setTimeout>;
  // The deadline also cancels in-flight model calls, so a timed-out plan never starts its repair request.
@@ -101,7 +105,7 @@ export async function makePlan(question:string,known:Facts,model:ModelProvider,c
  finally{clearTimeout(timer!)}
 }
 export async function predict(question:string,facts:Facts,friend:boolean,model:ModelProvider,context:ReadingContext={}):Promise<Result<Prediction>> {
- const issue=personQuestionIssue(question,context.personName);if(issue)return {kind:'error',message:issue};
+ const issue=readingIssue(question,context);if(issue)return {kind:'error',message:issue};
  try {
   if(ageGroup(context.viewerBirthday)==='under13')throw new PublicError('Crystal Ball is for ages 13 and up.');
   const teenSafe=ageGroup(context.viewerBirthday)!=='adult';

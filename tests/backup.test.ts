@@ -9,3 +9,8 @@ test('remote JSON cannot silently poison the history UI',()=>{
  assert.equal(validPrediction({...reading,outcome:'yes',checkedInAt:'2026-10-06'}),true);
  assert.equal(validFacts(null),false);assert.equal(validFacts({a:'safe'}),true);
 });
+
+test('restored links require a valid HTTPS URL',()=>{
+ for(const [url,ok] of [['https://example.org/story',true],['http://example.org',false],['file:///private',false],['https://',false],['custom:open',false]] as const)
+  assert.equal(validPrediction({...reading,sources:[{title:'Story',url,date:'2026',publisher:'Publisher'}]}),ok,url);
+});

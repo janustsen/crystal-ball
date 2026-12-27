@@ -13,6 +13,7 @@ function ledger(t:any,packs:number){
   const url=new URL(String(input)),body=init?.body?JSON.parse(String(init.body)):null;
   if(body?.messages){models++;return Response.json({message:{content:JSON.stringify(body.format.properties.prediction?{prediction:'You will make progress.',basis:'context_1',insight:'Practice continues.'}:{category:'allow'})}})}
   if(url.pathname==='/auth/v1/user')return Response.json({id:viewer});
+  if(url.pathname==='/rest/v1/social_profiles')return Response.json([{store_synced_at:null}]);
   if(url.pathname==='/rest/v1/reading_charges'){const id=url.searchParams.get('reading_id')!.slice(3);return Response.json(uses.has(id)?[{reading_id:id,uses:uses.get(id)}]:[])}
   if(url.pathname==='/rest/v1/rpc/reading_balance')return Response.json(balance());
   if(url.pathname==='/rest/v1/rpc/charge_reading'){const n=uses.get(body.reading)??0;uses.set(body.reading,n+1);if(n!==1)charges++;return Response.json(balance())}

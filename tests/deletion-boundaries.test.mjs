@@ -40,7 +40,7 @@ test('cloud separates remote deletion from retryable local sign-out and acquires
  const client={auth:{getSession:async()=>({data:{session}}),getUser:async()=>({error:null}),signOut:async()=>{signOutCalls++;if(!signOutError)session=null;return {error:signOutError}},signInAnonymously:async()=>{anonymousCalls++;session={access_token:'fresh-token',user:{id:'fresh-owner'}};return {data:{user:session.user}}}}};
  const api=await load('../src/cloud.ts',{
   '@supabase/supabase-js':{createClient:()=>client,isAuthRetryableFetchError:()=>false,isAuthSessionMissingError:()=>false},
-  '@react-native-async-storage/async-storage':{default:{}},'./profile':{canRead:()=>true},'./ladder':{questionsAsked:()=>0},'./backup':{validFacts:()=>true,validPrediction:()=>true},'./ball-asks':{askFor:()=>{},asksOf:()=>{},selfAnswers:()=>{},teenSafe:()=>true},
+  '@react-native-async-storage/async-storage':{default:{}},'./profile':await import('../src/profile.ts'),'./ladder':{questionsAsked:()=>0},'./backup':{validFacts:()=>true,validPrediction:()=>true},'./ball-asks':{askFor:()=>{},asksOf:()=>{},selfAnswers:()=>{},teenSafe:()=>true},
  },{process:{env:{EXPO_PUBLIC_SUPABASE_URL:'https://example.invalid',EXPO_PUBLIC_SUPABASE_ANON_KEY:'public'}},fetch:async()=>response()});
  response=()=>Response.json({error:'refused',refused:true},{status:403});
  await assert.rejects(api.deleteAppleAccount('code'),error=>error instanceof api.AccountDeletionRefused);

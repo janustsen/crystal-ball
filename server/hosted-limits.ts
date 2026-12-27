@@ -11,11 +11,12 @@ export const budgetMessage='The Ball has reached its monthly reading budget. Ple
 export const quotaMessage='You’ve reached today’s reading request limit. Please try again tomorrow.';
 type Env=(key:string)=>string|undefined;
 
+// One token per UTF-8 byte of the full request, plus room for the vendor's chat template.
+const inputBound=(body:string,context:number)=>Math.min(context,new TextEncoder().encode(body).byteLength+1024);
 export function reservationCost(body:string){
  const value=JSON.parse(body);
  if(value.model!==deepinfra.model||!Number.isInteger(value.max_tokens)||value.max_tokens<1||value.max_tokens>1200)throw new Error('Unexpected hosted model budget.');
- // Reserve the entire context window: no tokenizer estimate can undercount a prompt or schema.
- return deepinfra.contextTokens*inputNano+value.max_tokens*outputNano;
+ return inputBound(body,deepinfra.contextTokens)*inputNano+value.max_tokens*outputNano;
 }
 export function usageCost(usage:unknown):number|null{
  if(!usage||typeof usage!=='object')return null;
@@ -28,7 +29,12 @@ export function hostedAccounting(env:Env,viewer:string|null,action:string):Hoste
  const base=env('SUPABASE_URL'),key=env('SUPABASE_SERVICE_ROLE_KEY');
  let admitted:Promise<unknown>|undefined;
  async function rpc(name:string,args:object){
-  const response=await fetch(`${base}/rest/v1/rpc/${name}`,{method:'POST',headers:{apikey:key!,authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(args),signal:AbortSignal.timeout(5000)});
+  const headers:Record<string,string>={apikey:key!,authorization:`Bearer ${key}`,'Content-Type':'application/json'};
+  if(name==='reserve_ai_spend'||name==='reserve_ai_neurons'){
+   if(viewer)headers['x-crystal-viewer']=viewer;
+   else if(viewer===null&&action==='sky')headers['x-crystal-caller']='sky';
+  }
+  const response=await fetch(`${base}/rest/v1/rpc/${name}`,{method:'POST',headers,body:JSON.stringify(args),signal:AbortSignal.timeout(5000)});
   if(response.status===204&&['admit_ai_request','settle_ai_neurons','settle_ai_spend'].includes(name))return;
   const value=await response.json().catch(()=>{throw new BillingError('Readings are unavailable right now. Please try again later.',503)});
   if(!response.ok){
@@ -49,9 +55,7 @@ export function hostedAccounting(env:Env,viewer:string|null,action:string):Hoste
    await admit();
    const value=JSON.parse(body),cap=value.max_tokens;
    if(!Number.isInteger(cap)||cap<1||cap>1200)throw new Error('Unexpected free model budget.');
-   // Full-window input bound includes chat framing and schema; no heuristic tokenizer can undercount.
-   // Oversized prompts fail at the vendor boundary, without truncation or paid model shopping.
-   const amount=cloudflare.contextTokens*cloudflare.inputMicro+cap*cloudflare.outputMicro;
+   const amount=inputBound(body,cloudflare.contextTokens)*cloudflare.inputMicro+cap*cloudflare.outputMicro;
    const id=crypto.randomUUID();
    const result=await rpc('reserve_ai_neurons',{reservation:id,account:env('CLOUDFLARE_ACCOUNT_ID'),amount});
    if(result===null)return null;

@@ -4,6 +4,9 @@ import {moonSvg,skyLine,skyOn} from '../src/real-sky.ts';
 import {personalOmen} from '../server/omen.ts';
 import {validatedProvider,type ModelProvider} from '../server/provider.ts';
 
+const omenProvider=(generate:Parameters<typeof validatedProvider>[0])=>validatedProvider((messages,schema,signal)=>
+ 'category'in (schema.properties as object)?Promise.resolve('{"category":"allow"}'):generate(messages,schema,signal));
+
 test('the sky is the real one, and each event falls on exactly one day',()=>{
  assert.equal(skyLine(skyOn('2026-10-14')),'waxing Moon in Sagittarius');
  const events:Record<string,string>={};
@@ -25,9 +28,10 @@ test('the drawn moon is lit from the right while waxing and fills at full',()=>{
 test('the omen reads the day’s real sky and may name the Moon’s sign beside the Sun sign',async()=>{
  const inputs:unknown[]=[];
  const model:ModelProvider={async json<T>(_system:string,input:unknown,_schema:unknown,validate?:(value:unknown)=>unknown){
+  if(_system.startsWith('Classify'))return {category:'allow'} as T;
   inputs.push(input);
   const value={text:'Gemini, tonight’s full Moon in Taurus lights a path you already know.',whisper:'By tonight, a small plan may change for the better.'};
-  assert.equal(validate?.(value),true);
+  assert.equal(await validate?.(value),true);
   return value as T;
  }};
  await personalOmen({sun_sign:'gemini'},model,skyOn('2026-10-26'));
@@ -49,7 +53,7 @@ test('Moon positions do not authorize personal signs, including repeated mention
   [undefined,'A gentle light invites you to begin again today.',true],
  ] as const){
   let calls=0;
-  const model=validatedProvider(async()=>{calls++;return JSON.stringify({text,whisper});});
+  const model=omenProvider(async()=>{calls++;return JSON.stringify({text,whisper});});
   const result=personalOmen(sunSign?{sun_sign:sunSign}:{},model,sky);
   if(valid)assert.deepEqual(await result,{text,whisper});
   else await assert.rejects(result,/mist is too thick/);
@@ -57,7 +61,7 @@ test('Moon positions do not authorize personal signs, including repeated mention
  }
  let calls=0;
  const repaired={text:'The Moon in Sagittarius invites you to begin again.',whisper};
- const model=validatedProvider(async messages=>{
+ const model=omenProvider(async messages=>{
   calls++;
   if(calls===1)return JSON.stringify({text:'Sagittarius, a gentle light invites you to begin again.',whisper});
   assert.match(messages.at(-1)!.content,/Do not assign or address the viewer by any sign/);
@@ -67,7 +71,7 @@ test('Moon positions do not authorize personal signs, including repeated mention
  assert.deepEqual(await personalOmen({},model,sky),repaired);
  assert.equal(calls,2);
  for(const sunSign of [undefined,'sagittarius']){
-  const model=validatedProvider(async()=>JSON.stringify({text: sunSign?'Sagittarius, a gentle light invites you to begin again.':repaired.text,whisper:'By tonight, the Moon in Sagittarius may bring a surprise.'}));
+  const model=omenProvider(async()=>JSON.stringify({text: sunSign?'Sagittarius, a gentle light invites you to begin again.':repaired.text,whisper:'By tonight, the Moon in Sagittarius may bring a surprise.'}));
   await assert.rejects(personalOmen(sunSign?{sun_sign:sunSign}:{},model,sky),/mist is too thick/);
  }
 });
@@ -86,7 +90,7 @@ test('natural Moon-position phrasing preserves personal-sign and repair boundari
   ['The Moon gently grows today in Sagittarius, inviting a pause.',false],
  ] as const){
   let calls=0;
-  const model=validatedProvider(async()=>{calls++;return JSON.stringify({text,whisper});});
+  const model=omenProvider(async()=>{calls++;return JSON.stringify({text,whisper});});
   if(valid)assert.deepEqual(await personalOmen({},model,sky),{text,whisper});
   else await assert.rejects(personalOmen({},model,sky),/mist is too thick/);
   assert.equal(calls,valid?1:2,text);
@@ -113,7 +117,7 @@ test('events follow local calendar days and the sky cache includes the zone',()=
 test('omen requests validate time context and deliver the same local sky to the model',async()=>{
  const {handler}=await import('../server/handler.ts');
  const inputs:{sky:string;skyEvent:string|null}[]=[];
- const model=validatedProvider(async messages=>{
+ const model=omenProvider(async messages=>{
   const input=JSON.parse(messages[1].content);inputs.push(input);
   return JSON.stringify({text:input.skyEvent?`${input.skyEvent} invites you to pause and begin again gently.`:'A gentle light invites you to begin again today.',whisper:'By tonight, a small plan may change for the better.'});
  });
@@ -155,12 +159,12 @@ test('each event requires its own reference in the omen, with one repair then fa
   const sky=skyOn(day,zone),text=`${event.toUpperCase().replace(' ','  ')} invites you to pause and begin again gently.`;
   for(const wrong of [ordinary,`${event==='Full Moon'?'New Moon':'Full Moon'} invites you to begin again gently.`,`${event}light invites you to pause and begin again gently.`]){
    let calls=0;
-   const model=validatedProvider(async()=>{calls++;return JSON.stringify({text:wrong,whisper});});
+   const model=omenProvider(async()=>{calls++;return JSON.stringify({text:wrong,whisper});});
    await assert.rejects(personalOmen({},model,sky),/mist is too thick/);
    assert.equal(calls,2);
   }
   let calls=0;
-  const model=validatedProvider(async messages=>{
+  const model=omenProvider(async messages=>{
    calls++;
    if(calls===1)return JSON.stringify({text:ordinary,whisper});
    assert.ok(messages.at(-1)!.content.includes(`Name ${event} in the omen text`));
@@ -168,10 +172,10 @@ test('each event requires its own reference in the omen, with one repair then fa
   });
   assert.deepEqual(await personalOmen({},model,sky),{text,whisper});
   assert.equal(calls,2);
-  const whisperOnly=validatedProvider(async()=>JSON.stringify({text:ordinary,whisper:`By tonight, ${event} may invite a small change.`}));
+  const whisperOnly=omenProvider(async()=>JSON.stringify({text:ordinary,whisper:`By tonight, ${event} may invite a small change.`}));
   await assert.rejects(personalOmen({},whisperOnly,sky),/mist is too thick/);
  }
- const model=validatedProvider(async()=>JSON.stringify({text:ordinary,whisper}));
+ const model=omenProvider(async()=>JSON.stringify({text:ordinary,whisper}));
  assert.deepEqual(await personalOmen({},model,skyOn('2026-10-14')),{text:ordinary,whisper});
 });
 
@@ -179,7 +183,7 @@ test('the single omen repair reports all violations together',async()=>{
  const sky=skyOn('2026-10-24','America/Los_Angeles');
  let calls=0;
  const repaired={text:'Mercury retrograde invites you to slow down and welcome small surprises.',whisper:'By tonight, a small plan may change for the better.'};
- const model=validatedProvider(async messages=>{
+ const model=omenProvider(async messages=>{
   calls++;
   if(calls===1)return JSON.stringify({text:'Aries, a gentle light invites you to begin again. Another sentence.',whisper:'Aries will definitely win'});
   const feedback=messages.at(-1)!.content;
@@ -192,4 +196,24 @@ test('the single omen repair reports all violations together',async()=>{
  });
  assert.deepEqual(await personalOmen({},model,sky),repaired);
  assert.equal(calls,2);
+});
+
+test('personal omens filter facts and check both generated fields before publication',async()=>{
+ const good={text:'A little starlight invites a fresh beginning today.',whisper:'By tonight, a small plan may change for the better.'};
+ const sky=skyOn('2026-10-14'),inputs:unknown[]=[],checks:string[]=[];
+ let output=good,allow=true;
+ const model=validatedProvider(async (messages,schema)=>{
+  const input=JSON.parse(messages[1].content);
+  if('category' in (schema.properties as object)){checks.push(input.question);return JSON.stringify({category:allow?'allow':'person'})}
+  inputs.push(input.facts);return JSON.stringify(output);
+ });
+ await personalOmen({current_focus:'Painting',self_test:'Private',unknown:'Hidden'},model,sky);
+ assert.deepEqual(inputs,[{current_focus:'Painting'}]);assert.ok(checks.includes('Painting'));
+ assert.ok(checks.some(q=>q.includes(good.text)));assert.ok(checks.some(q=>q.includes(good.whisper)));
+ await assert.rejects(personalOmen({current_focus:'Will my cancer return?'},model,sky));
+ assert.equal(inputs.length,1);
+ for(const bad of [{text:'You will definitely meet someone special on your walk.'},{text:'You may hear about a pregnancy today.'},{whisper:'By tonight, a pregnancy may change your plans.'}]){
+  output={...good,...bad};await assert.rejects(personalOmen({},model,sky));
+ }
+ output=good;allow=false;await assert.rejects(personalOmen({},model,sky));
 });

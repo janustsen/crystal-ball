@@ -2,11 +2,14 @@ name: Prototype checks
 # Manual-only: the account's GitHub Actions billing is paused, so verification
 # runs locally through the verify-crystal-ball skill on the exact head.
 on: workflow_dispatch
+permissions: { contents: read }
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24

@@ -14,21 +14,34 @@ export function apnsPayload(message:ReturnType<typeof pushMessage>){
 export function serviceRpc(env:(key:string)=>string|undefined,transport:typeof fetch=fetch){
  const base=env('SUPABASE_URL'),key=env('SUPABASE_SERVICE_ROLE_KEY');
  if(!base||!key)throw new Error('Configure Supabase before running social jobs.');
- return async(name:ServerRpc,body:unknown)=>{
-  const response=await transport(`${base}/rest/v1/${serverRpcs[name]}`,{method:'POST',headers:{apikey:key,authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+ const headers={apikey:key,authorization:`Bearer ${key}`,'Content-Type':'application/json'};
+ return async(name:ServerRpc|'retire_push',body:Record<string,unknown>)=>{
+  const path=name==='retire_push'?'rpc/retire_push':serverRpcs[name];
+  let response=await transport(`${base}/rest/v1/${path}`,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+  if(name==='retire_push'&&response.status===404&&(await response.json()).code==='PGRST202'){
+   // Before #105, an indefinite lease stops retries. Both finish RPCs record successful delivery.
+   const table=body.kind==='sky'?'sky_pushes':'social_notifications';
+   const filter=`id=eq.${encodeURIComponent(String(body.notification))}&delivered_at=is.null&claimed_until=not.is.null`;
+   response=await transport(`${base}/rest/v1/${table}?${filter}`,{method:'PATCH',headers,body:JSON.stringify({claimed_until:'infinity'}),signal:AbortSignal.timeout(15000)});
+  }
   if(!response.ok)throw new Error('Social push queue unavailable.');
-  return response.json();
+  return response.status===204?null:response.json();
  };
 }
-export type PushSender=(message:ReturnType<typeof pushMessage>)=>Promise<boolean>;
+export type PushSender=(message:ReturnType<typeof pushMessage>)=>Promise<boolean|'permanent'|'invalid-token'>;
 export async function apnsSender(env:(key:string)=>string|undefined,transport:typeof fetch=fetch):Promise<PushSender>{
  const team=env('APNS_TEAM_ID'),topic=env('APNS_BUNDLE_ID'),environment=env('APNS_ENVIRONMENT');
  if(!team||!topic||!['production','sandbox'].includes(environment||''))throw new Error('Configure APNs before delivering notifications.');
  const token=await appleJwt(env,'APNS',{iss:team,iat:Math.floor(Date.now()/1000)});
  const host=environment==='production'?'api.push.apple.com':'api.sandbox.push.apple.com';
  return async message=>{
-  if(!/^[a-f0-9]{64,512}$/i.test(message.to))return false;
+  if(!/^[a-f0-9]{64,512}$/i.test(message.to))return 'invalid-token';
   const response=await transport(`https://${host}/3/device/${message.to}`,{method:'POST',headers:{authorization:`bearer ${token}`,'apns-topic':topic,'apns-push-type':'alert','apns-priority':'10','Content-Type':'application/json'},body:JSON.stringify(apnsPayload(message)),signal:AbortSignal.timeout(10000)});
+  if(response.status===410)return 'invalid-token';
+  if(response.status===400){
+   const reason=(await response.json().catch(()=>null))?.reason;
+   return reason==='BadDeviceToken'||reason==='DeviceTokenNotForTopic'?'invalid-token':'permanent';
+  }
   return response.status===200;
  };
 }
@@ -43,7 +56,14 @@ export async function deliverSocialPushes(env:(key:string)=>string|undefined,tra
   if(performance.now()-started>100000)break;
   if(!Object.hasOwn(messages,job.kind))throw new Error('Unsupported social notification.');
   try{
-   if(await send(pushMessage(job))){await rpc(job.kind==='sky'?'finish_sky_push':'finish_social_push',{notification:job.id});accepted++;}
+   const result=await send(pushMessage(job));
+   if(result===false)continue;
+   if(result!==true){
+    await rpc('retire_push',{notification:job.id,kind:job.kind,invalid_token:result==='invalid-token'?job.token:null});
+    continue;
+   }
+   await rpc(job.kind==='sky'?'finish_sky_push':'finish_social_push',{notification:job.id});
+   accepted++;
   }catch{/* Network failures stay leased, then retry on the next scheduled run. */}
  }
  return {queued:jobs.length,accepted};

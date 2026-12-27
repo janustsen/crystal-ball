@@ -10,7 +10,7 @@ const browsers=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-
 // Solved once: each proof costs ~65k hashes.
 const solved=Promise.all(browsers.map(id=>solveProof(id)));
 const proofFor=async(i:number)=>(await solved)[i];
-const ask=async(webReading:unknown,ip:string,authorization?:string)=>new Request('http://localhost/',{method:'POST',headers:{'x-forwarded-for':`${ip}, 10.0.0.1`,...authorization?{authorization}:{}},body:JSON.stringify({action:'predict',question:'Will I finish my course?',facts:{context_1:'Daily practice',horizon:'next month'},ageConfirmed:true,webReading})});
+const ask=async(webReading:unknown,ip:string,authorization?:string)=>new Request('http://localhost/',{method:'POST',headers:{'cf-connecting-ip':ip,'x-forwarded-for':`${ip}, 10.0.0.1`,...authorization?{authorization}:{}},body:JSON.stringify({action:'predict',question:'Will I finish my course?',facts:{context_1:'Daily practice',horizon:'next month'},ageConfirmed:true,webReading})});
 
 // A fake Ollama (and optional Supabase) boundary; `fail` makes the forecast model throw.
 function boundary(t:any,supabase?:(path:string,body:any)=>unknown){
@@ -155,5 +155,14 @@ test('free web readings receive Free editions even when the request claims Plus'
   assert.equal(result.kind,'ok');
   assert.equal(result.value.id,id);
   assert.equal(result.value.golden,golden);
+ }
+});
+
+test('edge IP or the last proxy entry anchors the daily network limit',async()=>{
+ for(const cf of [true,false]){
+  const web=webReadings(()=>undefined);
+  const req=(prefix:string)=>new Request('https://example.invalid',{headers:{...(cf?{'cf-connecting-ip':'192.0.2.1'}:{}),'x-forwarded-for':prefix+', '+(cf?prefix:'192.0.2.2')}});
+  await web.claim(req('192.0.2.3'),await proofFor(0));
+  await assert.rejects(web.claim(req('192.0.2.4'),await proofFor(1)),{message:webNetworkUsed});
  }
 });
