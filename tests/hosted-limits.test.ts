@@ -169,22 +169,23 @@ for(const free of [true,false])for(const before of [true,false])test(`${free?'Cl
  assert.deepEqual(spent,[before?0:free?10*26668+2*204805:1950]);
 });
 
-test('both reservation RPCs use the authenticated viewer and omit attribution for Sky',async t=>{
+test('both reservation RPCs distinguish the authenticated viewer from scheduled Sky despite client headers',async t=>{
  const viewer='11111111-1111-4111-8111-111111111111';
  const values:Record<string,string>={...config,CLOUDFLARE_QUALITY_APPROVED:'true',CLOUDFLARE_WORKERS_PLAN:'free',CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),CLOUDFLARE_API_TOKEN:'fixture'};
- const get=(key:string)=>values[key],seen:[string,string|null][]=[];
+ const get=(key:string)=>values[key],seen:[string,string|null,string|null][]=[];
  t.mock.method(globalThis,'fetch',async(input:unknown,init:RequestInit)=>{
   const name=String(input).split('/').at(-1)!;
   if(name==='user')return Response.json({id:viewer});
   if(name==='admit_ai_request')return new Response(null,{status:204});
-  seen.push([name,new Headers(init.headers).get('x-crystal-viewer')]);
+  const headers=new Headers(init.headers);
+  seen.push([name,headers.get('x-crystal-viewer'),headers.get('x-crystal-caller')]);
   if(name==='reserve_ai_neurons')return Response.json(null);
   if(name==='reserve_ai_spend')return Response.json({message:'AI monthly budget reached'},{status:400});
   throw Error('Unexpected model call');
  });
- const response=await publicHandler(get)(new Request('https://example.invalid/predict',{method:'POST',headers:{authorization:'Bearer user','x-crystal-viewer':'22222222-2222-4222-8222-222222222222'},body:JSON.stringify({action:'plan',question:'Will I learn Spanish?',ageConfirmed:true,aiConsent:hostedConsent})}));
+ const response=await publicHandler(get)(new Request('https://example.invalid/predict',{method:'POST',headers:{authorization:'Bearer user','x-crystal-caller':'sky','x-crystal-viewer':'22222222-2222-4222-8222-222222222222'},body:JSON.stringify({action:'plan',question:'Will I learn Spanish?',ageConfirmed:true,aiConsent:hostedConsent})}));
  assert.equal(response.status,429);
  const sky=hostedAccounting(get,null,'sky');
  await sky.reserveFree(body);await assert.rejects(sky.reserve(body),{message:budgetMessage});
- assert.deepEqual(seen,[['reserve_ai_neurons',viewer],['reserve_ai_spend',viewer],['reserve_ai_neurons',null],['reserve_ai_spend',null]]);
+ assert.deepEqual(seen,[['reserve_ai_neurons',viewer,null],['reserve_ai_spend',viewer,null],['reserve_ai_neurons',null,'sky'],['reserve_ai_spend',null,'sky']]);
 });

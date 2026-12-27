@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {syncStoreBalance} from '../src/api.ts';
 import {handler} from '../server/handler.ts';
 import {billing,billingHandler,storeEntitlements,webhookUsers} from '../server/billing.ts';
 import {readingsLeft,validBalance} from '../src/billing.ts';
@@ -338,4 +339,29 @@ for(const open of [true,false])test(`Circle draft checks ${open?'open forecast':
  });
  const response=await handler(env())(new Request('http://localhost/social',{method:'POST',headers:{authorization:'Bearer user-token'},body:JSON.stringify({action:'circle',circle:requestId,question:'Will we learn a skill together?'})}));
  assert.equal(response.status,open?409:402);assert.equal(calls,0);
+});
+
+test('purchase and restore reconcile inside the polling cooldown with a separate confirmation limit',async t=>{
+ let now=Date.now(),checks=0;
+ t.mock.method(Date,'now',()=>now);
+ const sync=(confirmed=false)=>handler(env())(new Request('http://localhost/billing',{method:'POST',headers:{authorization:'Bearer user-token'},body:JSON.stringify({action:'sync',confirmed})}));
+ t.mock.method(globalThis,'fetch',async(input:unknown,init?:RequestInit)=>{
+  const url=new URL(String(input)),body=init?.body?JSON.parse(String(init.body)):null;
+  if(url.pathname.endsWith('/billing'))return sync(body.confirmed);
+  if(url.pathname==='/auth/v1/user')return Response.json({id:viewer});
+  if(url.pathname==='/rest/v1/social_profiles')return Response.json([{store_synced_at:new Date(now).toISOString()}]);
+  if(url.pathname.endsWith('/reading_balance'))return Response.json(balance());
+  if(url.hostname==='api.revenuecat.com'){
+   checks++;
+   return Response.json({subscriber:{entitlements:{plus:{expires_date:'2099-01-01T00:00:00Z'}},non_subscriptions:checks>1?{cb_pack_5:[{id:'txn'}]}:{}}});
+  }
+  if(url.pathname.endsWith('/apply_store_entitlements'))return Response.json(balance({plus:!!body.entitled_until,plusUntil:body.entitled_until,packs:body.purchases[0]?.readings??0}));
+  throw Error('Unexpected billing request');
+ });
+ const [poll,purchase]=await Promise.all([sync(),syncStoreBalance()]);
+ assert.equal((await poll.json()).plus,false);assert.equal(purchase.plus,true);
+ assert.equal((await syncStoreBalance()).packs,5);
+ assert.equal((await sync(true)).status,429);assert.equal((await sync()).status,200);assert.equal(checks,2);
+ now+=60_001;
+ assert.equal((await sync(true)).status,200);assert.equal(checks,3);
 });

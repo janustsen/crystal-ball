@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createClient,type Session} from '@supabase/supabase-js';
 import {anonymousOwner,mirror,restoreBackup} from '../src/cloud.ts';
 import {answerAsk,asksOf,bonusDue,deckFor,insightDue,nextAsk,selfKey} from '../src/ball-asks';
+import {canRead,restoreProfile} from '../src/profile';
 import {questionsAsked,unlocked} from '../src/ladder';
 import type {AccountState} from '../src/types.ts';
 const empty:AccountState={sunSign:null,ageBand:'teen',ageConfirmed:true,onboardingDone:true,ladder:{asked:0,opened:[]},facts:{},history:[],credits:5,plus:false,usage:{day:'2026-09-30',count:0},reduceMotion:false};
@@ -45,7 +46,7 @@ test('restore drops the device chart weather cache, which may belong to another 
 });
 test('uploads replace the one-device archive, including forgotten facts and empty history',async()=>{
  const {remote,client}=archive();
- const restored=await restoreBackup(empty,client);
+ const restored=await restoreBackup({...empty,backupOwner:remote.owner},client);
  const next={...reading,id:'22345678-1234-1234-1234-123456789abc'};
  await mirror({...restored,facts:{},history:[next]},client);
  assert.deepEqual(remote.facts,{});assert.deepEqual(remote.history,[next]);
@@ -187,10 +188,10 @@ test('a session the server no longer knows is replaced, checked once per launch'
  const checks=users;assert.equal(await anonymousOwner(launch()),'owner-4');assert.equal(users,checks);assert.equal(signups,4);
 });
 
-test('restoring larger, smaller and empty histories preserves earned ladder progress',async()=>{
+test('same-owner restore of larger, smaller and empty histories preserves earned ladder progress',async()=>{
  const {remote,client}=archive();
  remote.history=Array.from({length:20},(_,i)=>({...reading,id:`${i.toString(16).padStart(8,'0')}-1234-1234-1234-123456789abc`}));
- const local={...empty,ladder:{asked:3,opened:['about' as const]}};
+ const local={...empty,backupOwner:remote.owner,ladder:{asked:3,opened:['about' as const]}};
  const restored=await restoreBackup(local,client);
  assert.equal(restored.ladder.asked,20);
  assert.deepEqual(restored.ladder.opened,['about']);
@@ -300,4 +301,20 @@ test('changing archive owner clears device-only profile, ritual and asks',async(
  assert.deepEqual(restored.asks,{seen:[first.id],skipped:[],bonus:0,insights:[]});
  assert.equal(restored.ageBand,null);assert.equal(restored.sunSign,null);
  for(const key of ['birthday','birthTime','birthPlace','moonSign','risingSign','whispers','ritual'] as const)assert.equal(restored[key],undefined,key);
+});
+
+test('an empty Apple archive never inherits consent, age or unlocked features from a previous owner',async()=>{
+ const {remote,client}=archive();
+ remote.facts={};remote.history=[];
+ const local:AccountState={...empty,backupOwner:'previous',aiConsent:'cloudflare-deepinfra-v1',heardFrom:'TikTok',plusOffered:true,ladder:{asked:20,opened:['insight']},history:Array(5).fill(reading)};
+ const restored=await restoreBackup(local,client);
+ for(const state of [restored,restoreProfile(restored)]){
+  assert.equal(state.aiConsent,undefined);assert.equal(state.ageConfirmed,false);assert.equal(canRead(state),false);
+  assert.equal(state.onboardingDone,false);assert.equal(state.heardFrom,undefined);assert.equal(state.plusOffered,undefined);
+  assert.deepEqual(state.ladder,{asked:0,opened:[]});assert.equal(unlocked(state,'insight'),false);
+ }
+ remote.history=[reading];
+ assert.deepEqual((await restoreBackup(local,client)).ladder,{asked:1,opened:[]});
+ const same=await restoreBackup({...local,backupOwner:remote.owner},client);
+ assert.equal(same.aiConsent,local.aiConsent);assert.equal(canRead(same),true);assert.deepEqual(same.ladder,local.ladder);
 });
