@@ -33,7 +33,7 @@ create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;
 create schema auth;
-create table auth.users(id uuid primary key);
+create table auth.users(id uuid primary key,is_anonymous boolean not null default false);
 create function auth.uid() returns uuid language sql stable as $$
  select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid;
 $$;
@@ -44,6 +44,9 @@ alter default privileges in schema public grant all on tables to anon,authentica
 alter default privileges in schema public grant execute on functions to anon,authenticated,service_role;
 SQL
 for migration in supabase/migrations/*.sql; do
+  if [[ "$migration" == */202612260010_social_rpc_hardening.sql ]]; then
+    "${sql[@]}" -q -f scripts/sql-hardening-upgrade.sql
+  fi
   "${sql[@]}" -f "$migration" >"$cluster/migration.log"
 done
 # These once shared a version with another file, so databases that applied them under the old version re-run them.
@@ -71,6 +74,7 @@ fi
 "${sql[@]}" -f scripts/school-rls.sql
 "${sql[@]}" -f scripts/social-v2-rls.sql
 "${sql[@]}" -f scripts/sky-rls.sql
+"${sql[@]}" -f scripts/sql-hardening.sql
 "${sql[@]}" -f scripts/billing-rls.sql
 "${sql[@]}" -f scripts/private-room-rls.sql
 "${sql[@]}" -f scripts/chart-weather-rls.sql

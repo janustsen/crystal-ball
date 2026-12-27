@@ -15,9 +15,9 @@ select proof.assert(social_private.sky_week('Pacific/Kiritimati','2026-10-09 06:
 select proof.assert(social_private.sky_week('Etc/GMT+12','2026-10-10 07:59Z')='2026-10-02','the latest zone is still on last week');
 select proof.assert(social_private.sky_week('UTC','2026-10-15 12:00Z')='2026-10-09','Thursday shows the week opened last Friday');
 
--- Generation targets populated schools and every Circle once per week.
+-- Generation targets populated schools and shared Circles once per week.
 set role service_role;
-select proof.assert((select count(*)=3 from public.sky_omen_targets('2026-10-09') where school_id in ('sfusd-lowell','sfusd-washington') or circle_id='a1000000-0000-0000-0000-000000000001'),'targets: populated schools and each Circle');
+select proof.assert((select count(*)=2 from public.sky_omen_targets('2026-10-09') where school_id in ('sfusd-lowell','sfusd-washington') or circle_id='a1000000-0000-0000-0000-000000000001'),'targets: populated schools, no singleton Circle');
 select proof.assert((select count(*)=0 from public.sky_omen_targets('2026-10-09') where school_id='sfusd-lincoln'),'an empty school is not a target');
 select public.save_sky_omen('2026-10-09','sfusd-lowell',null,'A bright shared spark gathers over your hallways tonight.');
 select public.save_sky_omen('2026-10-09','sfusd-lowell',null,'A second omen must never replace the first one.');
@@ -44,7 +44,8 @@ select proof.reject($q$select public.save_sky_omen('2026-10-09','sfusd-lincoln',
 select proof.reject('select * from public.claim_sky_pushes()','42501');
 select proof.assert((select time_zone='America/Los_Angeles' from public.social_profiles),'opening the Sky saves the viewer clock');
 select proof.assert((select count(*)=1 from public.open_sky('Not/AZone')),'an unknown zone is ignored, not fatal');
-select proof.assert((select time_zone='America/Los_Angeles' from public.social_profiles),'an unknown zone keeps the saved clock');
+select * from public.open_sky('UTC-167');
+select proof.assert((select time_zone='America/Los_Angeles' from public.social_profiles),'unknown and POSIX zones keep the saved clock');
 set request.jwt.claim.sub='a0000000-0000-0000-0000-000000000001';
 select proof.assert((select array_agg(omen)=array['Lowell omen for this week only.'] from public.open_sky('America/Los_Angeles')),'an adult sees only their own school omen');
 set request.jwt.claim.sub='a0000000-0000-0000-0000-000000000003';
@@ -84,11 +85,24 @@ select 'SKY'||(:zone_offset)::text as friday_zone,'SKY'||(:zone_offset+2)::text 
 update public.social_profiles set time_zone=:'friday_zone' where user_id='a0000000-0000-0000-0000-000000000001';
 update public.sky_pushes set week=(now() at time zone :'friday_zone')::date;
 update public.sky_omens set week=(now() at time zone :'friday_zone')::date;
+savepoint sky_batch;
+update public.social_profiles set time_zone=:'friday_zone',sky_push=true where user_id='a0000000-0000-0000-0000-000000000002';
+select proof.assert((select count(*)=1 from public.claim_sky_pushes()),'one Sky job fits after a social send');
+select proof.assert((select count(*)=2 and sum(attempts)=1 from public.sky_pushes),'unclaimed Sky job retains all retries');
+rollback to sky_batch;
 set role service_role;
 select proof.assert((select count(*)=1 from public.claim_sky_pushes() where kind='sky' and token='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' and circle_id is null),'the worker leases a generic Sky push');
 select proof.assert((select count(*)=0 from public.claim_sky_pushes()),'an active lease prevents duplicate claims');
 reset role;
+select proof.assert((select attempts=1 and next_attempt_at=now()+interval '5 minutes' from public.sky_pushes),'first Sky retry delay');
 update public.sky_pushes set claimed_until=null;
+select proof.assert(not exists(select from public.claim_sky_pushes()),'backoff outlasts a released lease');
+update public.sky_pushes set next_attempt_at=now(),attempts=5;
+select proof.assert(not exists(select from public.claim_sky_pushes()),'Sky attempt limit');
+update public.sky_pushes set attempts=1,created_at=now()-interval '24 hours';
+select proof.assert(not exists(select from public.claim_sky_pushes()),'Sky expiry');
+update public.sky_pushes set created_at=now();
+update public.sky_pushes set claimed_until=null,next_attempt_at=now();
 update public.social_profiles set school_id=null where user_id='a0000000-0000-0000-0000-000000000001';
 set role service_role;
 select proof.assert((select count(*)=0 from public.claim_sky_pushes()),'removing the only school suppresses retry');
@@ -98,7 +112,8 @@ insert into public.circle_members(circle_id,user_id) values('a1000000-0000-0000-
 set role service_role;
 select proof.assert((select count(*)=1 from public.claim_sky_pushes()),'a remaining Circle omen permits retry without a school');
 reset role;
-update public.sky_pushes set claimed_until=null;
+select proof.assert((select attempts=2 and next_attempt_at=now()+interval '10 minutes' from public.sky_pushes),'second Sky retry delay');
+update public.sky_pushes set claimed_until=null,next_attempt_at=now();
 delete from public.circle_members where user_id='a0000000-0000-0000-0000-000000000001';
 set role service_role;
 select proof.assert((select count(*)=0 from public.claim_sky_pushes()),'leaving the only Circle suppresses retry');
@@ -124,7 +139,7 @@ set role service_role;
 select proof.assert((select count(*)=1 from public.claim_sky_pushes()),'restoring current eligibility permits the expired lease');
 select public.finish_sky_push(id) from public.sky_pushes where user_id='a0000000-0000-0000-0000-000000000001';
 reset role;
-update public.sky_pushes set claimed_until=null;
+update public.sky_pushes set claimed_until=null,next_attempt_at=now();
 set role service_role;
 select proof.assert((select count(*)=0 from public.claim_sky_pushes()),'an acknowledged delivery cannot be retried');
 reset role;
@@ -139,7 +154,7 @@ delete from public.social_push_tokens where user_id='a0000000-0000-0000-0000-000
 insert into public.circle_members(circle_id,user_id) values ('a1000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000003') on conflict do nothing;
 insert into public.sky_omens(week,circle_id,omen) values('2026-10-09','a1000000-0000-0000-0000-000000000001','Circle omen for the push week.') on conflict do nothing;
 insert into public.social_notifications(user_id,actor_id,circle_id,kind,reference_id,deliver_after)
- values('a0000000-0000-0000-0000-000000000003','a0000000-0000-0000-0000-000000000002','a1000000-0000-0000-0000-000000000001','joined',gen_random_uuid(),'2000-01-01');
+ values('a0000000-0000-0000-0000-000000000003','a0000000-0000-0000-0000-000000000002','a1000000-0000-0000-0000-000000000001','joined',gen_random_uuid(),now());
 set role authenticated;
 set request.jwt.claim.sub='a0000000-0000-0000-0000-000000000003';
 select public.set_sky_push(true,'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd');
