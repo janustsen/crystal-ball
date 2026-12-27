@@ -13,6 +13,7 @@ test('Circle question and forecast both pass teen moderation before a service re
   if(url.endsWith('/auth/v1/user'))return Response.json({id:'viewer'});
   if(url.includes('/social_profiles?'))return Response.json([{age_band:'adult'}]);
   if(url.includes('/circle_members?'))return Response.json(member?[{user_id:'viewer'}]:[]);
+  if(url.includes('/circle_forecasts?'))return Response.json([]);
   if(url.endsWith('/circle_forecast_drafts')){saved++;return Response.json([{id:'receipt',...JSON.parse(String(init?.body))}]);}
   throw new Error(`Unexpected URL ${url}`);
  });
@@ -59,19 +60,16 @@ test('failed push delivery remains retryable and never acknowledges a rejected t
 });
 
 
-test('unregistered devices remain retryable after token replacement',async()=>{
- let token='b'.repeat(64),finished=false;
- const sent:string[]=[];
+test('permanent APNs rejections finish both queues without counting as delivery',async()=>{
+ const finished:string[]=[],sent:string[]=[];
  const transport:typeof fetch=async(input,init)=>{
   const url=String(input);
-  if(url.endsWith('/claim_sky_pushes'))return Response.json([]);
-  if(url.endsWith('claim_social_pushes'))return Response.json(finished?[]:[{id:'job',kind:'seal',token,circle_id:'circle'}]);
-  if(url.endsWith('finish_social_push')){finished=true;return Response.json(null);}
-  sent.push(url.split('/').at(-1)!);
-  return new Response(null,{status:token==='b'.repeat(64)?410:200});
+  if(url.endsWith('/claim_sky_pushes'))return Response.json([{id:'gone',kind:'sky',token:'b'.repeat(64)}]);
+  if(url.endsWith('/claim_social_pushes'))return Response.json([{id:'bad',kind:'seal',token:nativeToken},{id:'malformed',kind:'invite',token:'bad'}]);
+  if(url.includes('/finish_')){finished.push(url.split('/').at(-1)+':'+JSON.parse(String(init?.body)).notification);return new Response(null,{status:204})}
+  sent.push(url);return new Response(null,{status:url.endsWith(nativeToken)?400:410});
  };
  const env=(key:string)=>({SUPABASE_URL:'http://db.local',SUPABASE_SERVICE_ROLE_KEY:'fixture',...appleFixture}[key as keyof typeof appleFixture|'SUPABASE_URL'|'SUPABASE_SERVICE_ROLE_KEY']);
- assert.deepEqual(await deliverSocialPushes(env,transport),{queued:1,accepted:0});assert.equal(finished,false);
- token='c'.repeat(64);assert.deepEqual(await deliverSocialPushes(env,transport),{queued:1,accepted:1});
- assert.equal(finished,true);assert.deepEqual(sent,['b'.repeat(64),'c'.repeat(64)]);
+ assert.deepEqual(await deliverSocialPushes(env,transport),{queued:3,accepted:0});
+ assert.equal(sent.length,2);assert.deepEqual(finished,['finish_social_push:bad','finish_social_push:malformed','finish_sky_push:gone']);
 });

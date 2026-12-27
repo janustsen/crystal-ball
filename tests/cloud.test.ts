@@ -291,3 +291,13 @@ test('removing readings from a large archive keeps every request URL under the s
  for(const count of [0,1,150,151,300,1000]){await upload(owned(1000));await upload(owned(count));}
  assert.ok(server.longestUrl<8000,`${server.longestUrl}`);
 });
+
+test('changing archive owner clears device-only profile, ritual and asks',async()=>{
+ const {remote,client}=archive(),[first,second]=deckFor(true);
+ remote.facts={[selfKey(first.id)]:first.options[0]};
+ const local:AccountState={...empty,backupOwner:'previous',birthday:'1995-06-15',sunSign:'gemini',ageBand:'adult',birthTime:'08:00',birthPlace:'Paris',moonSign:'leo',risingSign:'leo',whispers:[],ritual:(await import('../src/ritual')).emptyRitual(),asks:{seen:[second.id],skipped:[first.id],bonus:1,insights:[{kind:'portrait',title:'Private',text:'Old',at:'2026-10-09'}]}};
+ const restored=await restoreBackup(local,client);
+ assert.deepEqual(restored.asks,{seen:[first.id],skipped:[],bonus:0,insights:[]});
+ assert.equal(restored.ageBand,null);assert.equal(restored.sunSign,null);
+ for(const key of ['birthday','birthTime','birthPlace','moonSign','risingSign','whispers','ritual'] as const)assert.equal(restored[key],undefined,key);
+});

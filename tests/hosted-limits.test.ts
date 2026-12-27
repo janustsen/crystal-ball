@@ -7,21 +7,24 @@ import {provider} from '../server/provider.ts';
 const config:Record<string,string>={MODEL_PROVIDER:'hosted',DEEPINFRA_API_KEY:'synthetic-key',HOSTED_MODEL_DISCLOSURE:hostedConsent,DEEPINFRA_QUALITY_APPROVED:'true',SUPABASE_URL:'https://supabase.invalid',SUPABASE_SERVICE_ROLE_KEY:'synthetic-service'};
 const env=(key:string)=>config[key];
 const body=JSON.stringify({model:deepinfra.model,max_tokens:1200});
-test('the reservation covers the full model context and capped output, at priority prices',()=>{
- assert.equal(reservationCost(body),39_591_600);
- assert.equal(usageCost({prompt_tokens:262144,completion_tokens:1200}),reservationCost(body));
+test('the reservation covers serialized UTF-8 input and capped output, at priority prices',()=>{
+ const longer=JSON.stringify({...JSON.parse(body),messages:['星'.repeat(100)]});
+ assert.equal(reservationCost(longer)-reservationCost(body),(Buffer.byteLength(longer)-Buffer.byteLength(body))*150);
+ assert.ok(reservationCost(body)<1_000_000);
+ assert.ok(reservationCost(body)>=Buffer.byteLength(body)*150+1200*225);
+ assert.equal(usageCost({prompt_tokens:262144,completion_tokens:1200}),39_591_600);
  assert.equal(usageCost({prompt_tokens:1000,completion_tokens:100}),172500);
  for(const value of [null,{}, {prompt_tokens:-1,completion_tokens:2},{prompt_tokens:1,completion_tokens:1201},{prompt_tokens:NaN,completion_tokens:1},{prompt_tokens:262145,completion_tokens:1}])assert.equal(usageCost(value),null);
  for(const value of [{model:'other',max_tokens:1200},{model:deepinfra.model,max_tokens:1201},{model:deepinfra.model,max_tokens:0}])assert.throws(()=>reservationCost(JSON.stringify(value)),/budget/);
 });
 test('every repair reserves before fetch; usage settles once and daily admission happens once',async t=>{
- const calls:string[]=[];let attempts=0;
+ const calls:string[]=[];let attempts=0,held=0;
  t.mock.method(globalThis,'fetch',async(input:unknown,init?:RequestInit)=>{
   const url=String(input),value=JSON.parse(String(init?.body));
   if(url.endsWith('/admit_ai_request')){calls.push('admit');return new Response(null,{status:204})}
-  if(url.endsWith('/reserve_ai_spend')){calls.push('reserve');assert.equal(value.amount,reservationCost(body));return Response.json(value.reservation)}
+  if(url.endsWith('/reserve_ai_spend')){calls.push('reserve');held=value.amount;return Response.json(value.reservation)}
   if(url.endsWith('/settle_ai_spend')){calls.push('settle');assert.equal(value.spent,172500);return new Response(null,{status:204})}
-  assert.equal(url,`${deepinfra.url}/chat/completions`);calls.push('model');attempts++;
+  assert.equal(url,`${deepinfra.url}/chat/completions`);calls.push('model');attempts++;assert.equal(held,reservationCost(String(init?.body)));
   return Response.json({choices:[{message:{content:JSON.stringify({ok:attempts===2})}}],usage:{prompt_tokens:1000,completion_tokens:100}});
  });
  const model=provider(env,undefined,45000,hostedAccounting(env,'viewer','plan'));
@@ -93,7 +96,7 @@ test('free first, repair across hosts, no double admission and no repair counter
  t.mock.method(globalThis,'fetch',async(input:unknown,init?:RequestInit)=>{
   const url=String(input),value=JSON.parse(String(init?.body));
   if(url.endsWith('/admit_ai_request')){calls.push('admit');return new Response(null,{status:204})}
-  if(url.endsWith('/reserve_ai_neurons')){calls.push('free-reserve');assert.equal(value.amount,885798000);return Response.json(freeAvailable?value.reservation:null)}
+  if(url.endsWith('/reserve_ai_neurons')){calls.push('free-reserve');assert.ok(value.amount<885798000&&value.amount>1200*204805);return Response.json(freeAvailable?value.reservation:null)}
   if(url.endsWith('/settle_ai_neurons')){calls.push('free-settle');assert.equal(value.spent,47148500);return new Response(null,{status:204})}
   if(url.endsWith('/reserve_ai_spend')){calls.push('paid-reserve');return Response.json(value.reservation)}
   if(url.endsWith('/settle_ai_spend')){calls.push('paid-settle');return new Response(null,{status:204})}
@@ -145,4 +148,23 @@ test('empty reservation responses fail closed for both providers',async t=>{
  await accounting.admit();
  await assert.rejects(accounting.reserve(body),/unavailable/);
  await assert.rejects(accounting.reserveFree(body),/unavailable/);
+});
+
+for(const free of [true,false])for(const before of [true,false])test(`${free?'Cloudflare':'DeepInfra'} abort ${before?'before':'after'} dispatch settles the correct cost`,async t=>{
+ const values:Record<string,string>={...config,CLOUDFLARE_QUALITY_APPROVED:String(free),CLOUDFLARE_WORKERS_PLAN:'free',CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),CLOUDFLARE_API_TOKEN:'fixture'};
+ const env=(key:string)=>values[key],controller=new AbortController(),spent:number[]=[];
+ let dispatched=0;
+ t.mock.method(globalThis,'fetch',async(input:unknown,init:RequestInit)=>{
+  const url=String(input),body=JSON.parse(String(init.body));
+  if(url.endsWith('/admit_ai_request'))return new Response(null,{status:204});
+  if(url.includes('/reserve_ai_')){if(before)controller.abort();return Response.json(body.reservation)}
+  if(url.includes('/settle_ai_')){spent.push(body.spent);return new Response(null,{status:204})}
+  dispatched++;controller.abort();init.signal!.throwIfAborted();
+  const usage={prompt_tokens:10,completion_tokens:2};
+  return Response.json(free?{success:true,result:{response:'{}',usage}}:{choices:[{message:{content:'{}'}}],usage});
+ });
+ const call=provider(env,160,45000,hostedAccounting(env,'viewer','plan')).json('plan',{}, {},()=>true,controller.signal);
+ if(before)await assert.rejects(call,{name:'AbortError'});else await call;
+ assert.equal(dispatched,before?0:1);
+ assert.deepEqual(spent,[before?0:free?10*26668+2*204805:1950]);
 });

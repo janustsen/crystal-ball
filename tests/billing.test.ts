@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {handler} from '../server/handler.ts';
-import {billing,storeEntitlements,webhookUsers} from '../server/billing.ts';
+import {billing,billingHandler,storeEntitlements,webhookUsers} from '../server/billing.ts';
 import {readingsLeft,validBalance} from '../src/billing.ts';
 import {saveCircleReading,withBalance,circleReading} from '../src/reading-history.ts';
 import type {AccountState} from '../src/types.ts';
@@ -11,7 +11,7 @@ const viewer='0f0e0d0c-0b0a-4908-8706-050403020100';
 const balance=(over:object={})=>({owner:viewer,asOf:'2026-10-04T00:00:00.000001Z',plus:false,plusUntil:null,packs:0,used:0,day:'2026-10-04',...over});
 
 // A fake Supabase/RevenueCat/Ollama boundary that records every billing call.
-function boundary(t:any,left:object,{recordGolden=true}={}){
+function boundary(t:any,left:object,{recordGolden=true,syncedAt=''}={}){
  const calls:{path:string;body:any}[]=[];let modelCalls=0;const charged=new Set<string>();
  t.mock.method(globalThis,'fetch',async(input:unknown,init?:RequestInit)=>{
   const url=new URL(String(input)),body=init?.body?JSON.parse(String(init.body)):null;
@@ -24,7 +24,7 @@ function boundary(t:any,left:object,{recordGolden=true}={}){
   calls.push({path:url.pathname,body});
   if(url.pathname==='/auth/v1/user')return init?.headers&&new Headers(init.headers).get('authorization')==='Bearer user-token'?Response.json({id:viewer}):Response.json({},{status:401});
   if(url.pathname==='/rest/v1/reading_charges')return Response.json(charged.has(url.searchParams.get('reading_id')!.slice(3))?[{reading_id:url.searchParams.get('reading_id')!.slice(3)}]:[]);
-  if(url.pathname==='/rest/v1/social_profiles')return Response.json([{age_band:'adult'}]);
+  if(url.pathname==='/rest/v1/social_profiles')return Response.json([{age_band:'adult',store_synced_at:syncedAt}]);
   if(url.pathname==='/rest/v1/rpc/authorize_friend_reading')return Response.json({sun_sign:'leo',themes:['growth']});
   if(url.pathname==='/rest/v1/rpc/reading_balance')return Response.json(balance({used:charged.size,...left}));
   if(url.pathname==='/rest/v1/rpc/charge_reading'){charged.add(body.reading);return Response.json(balance({...left,used:charged.size}))}
@@ -287,4 +287,49 @@ test('Year ahead balances grant ownership, preserve same-owner months and reject
  }
  for(const yearAhead of [true,false,'annual',{},[]])assert.equal(validBalance({...balance(),yearAhead}),false);
  assert.equal(validBalance({...balance(),yearAhead:null}),true);
+});
+
+test('recent profile sync returns the ledger without calling RevenueCat',async t=>{
+ const b=boundary(t,{},{syncedAt:new Date().toISOString()});
+ const response=await handler(env())(new Request('http://localhost/billing',{method:'POST',headers:{authorization:'Bearer user-token'},body:'{"action":"sync"}'}));
+ assert.equal(response.status,200);assert.deepEqual(await response.json(),balance());
+ assert.equal(b.calls.some(c=>c.path.includes('/subscribers/')),false);
+});
+
+test('webhook mode rejects subpaths, client actions and oversized UTF-8 bodies',async t=>{
+ const b=boundary(t,{}),handle=billingHandler(env(),true);
+ const send=(path:string,body:string,authorization='Bearer webhook-test-only')=>handle(new Request('https://example.invalid'+path,{method:'POST',headers:{authorization},body}),{});
+ for(const path of ['/revenuecat/billing','/revenuecat/x','/functions/v1/revenuecat/revenuecat'])
+  assert.equal((await send(path,'{"action":"sync"}','Bearer user-token')).status,404);
+ assert.equal((await send('/revenuecat','{"action":"sync"}')).status,400);
+ assert.equal((await send('/revenuecat','{')).status,400);
+ assert.equal((await send('/revenuecat',JSON.stringify({event:{id:'星'.repeat(8000)}}))).status,413);
+ assert.equal(b.calls.length,0);
+ assert.equal((await send('/functions/v1/revenuecat',JSON.stringify({event:{app_user_id:viewer}}))).status,200);
+ assert.ok(b.calls.some(c=>c.path.includes('/subscribers/')));
+});
+
+test('the retry key binds action, timing, bond, date, birthday and chart',async t=>{
+ boundary(t,{plus:true});const meter=billing(env())!;
+ const original={question:'Will I finish my course?',friend:false,action:'predict' as const};
+ const keys=new Set<string>();
+ for(const change of [{},{action:'bond'},{action:'friend'},{bond:true},{timing:'love'},{localDate:'2026-10-01'},{viewerBirthday:'1995-06-15'},{viewerChart:{moonSign:'leo',risingSign:'aries'}}] as const){
+  const key=await meter.authorizeCharge(viewer,requestId,{...original,...change});
+  assert.ok(!keys.has(key),JSON.stringify(change));keys.add(key);
+ }
+});
+
+for(const open of [true,false])test(`Circle draft checks ${open?'open forecast':'balance'} before inference`,async t=>{
+ let calls=0;
+ t.mock.method(globalThis,'fetch',async(input:unknown)=>{
+  const url=new URL(String(input));
+  if(url.pathname.endsWith('/auth/v1/user'))return Response.json({id:viewer});
+  if(url.pathname.endsWith('/social_profiles'))return Response.json([{age_band:'adult'}]);
+  if(url.pathname.endsWith('/circle_members'))return Response.json([{user_id:viewer}]);
+  if(url.pathname.endsWith('/circle_forecasts')){assert.equal(url.searchParams.get('due_date'),'gt.'+new Date().toISOString().slice(0,10));return Response.json(open?[{id:'open'}]:[])}
+  if(url.pathname.endsWith('/reading_balance'))return Response.json(balance({used:open?0:1}));
+  calls++;throw Error('Unexpected inference');
+ });
+ const response=await handler(env())(new Request('http://localhost/social',{method:'POST',headers:{authorization:'Bearer user-token'},body:JSON.stringify({action:'circle',circle:requestId,question:'Will we learn a skill together?'})}));
+ assert.equal(response.status,open?409:402);assert.equal(calls,0);
 });

@@ -63,3 +63,17 @@ test('the API accepts only the love timing reading kind',async()=>{
   assert.equal(calls,0);
  }finally{globalThis.fetch=original;}
 });
+
+test('teen and confirmed unknown-age viewers cannot start Love timing',async()=>{
+ const calls:Record<string,unknown>[]=[],model=scripted('in 6 months',calls);
+ for(const age of [{ageConfirmed:true},{viewerBirthday:(new Date().getUTCFullYear()-15)+'-01-01'}]){
+  const question='When will I meet someone special?',context={timing:'love' as const,...age};
+  for(const action of ['plan','predict']){
+   const response=await handler(()=>undefined,model)(new Request('https://example.invalid',{method:'POST',body:JSON.stringify({action,question,...context})}));
+   assert.equal(response.status,400);
+  }
+  assert.equal((await makePlan(question,{},model,context)).kind,'error');
+  assert.equal((await predict(question,{context_1:'Weekly'},false,model,context)).kind,'error');
+ }
+ assert.equal(calls.length,0);
+});

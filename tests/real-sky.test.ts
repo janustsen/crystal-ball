@@ -193,3 +193,23 @@ test('the single omen repair reports all violations together',async()=>{
  assert.deepEqual(await personalOmen({},model,sky),repaired);
  assert.equal(calls,2);
 });
+
+test('personal omens filter facts and check both generated fields before publication',async()=>{
+ const good={text:'A little starlight invites a fresh beginning today.',whisper:'By tonight, a small plan may change for the better.'};
+ const sky=skyOn('2026-10-14'),inputs:unknown[]=[],checks:string[]=[];
+ let output=good,allow=true;
+ const model=validatedProvider(async (messages,schema)=>{
+  const input=JSON.parse(messages[1].content);
+  if('category' in (schema.properties as object)){checks.push(input.question);return JSON.stringify({category:allow?'allow':'person'})}
+  inputs.push(input.facts);return JSON.stringify(output);
+ });
+ await personalOmen({current_focus:'Painting',self_test:'Private',unknown:'Hidden'},model,sky);
+ assert.deepEqual(inputs,[{current_focus:'Painting'}]);assert.ok(checks.includes('Painting'));
+ assert.ok(checks.some(q=>q.includes(good.text)));assert.ok(checks.some(q=>q.includes(good.whisper)));
+ await assert.rejects(personalOmen({current_focus:'Will my cancer return?'},model,sky));
+ assert.equal(inputs.length,1);
+ for(const bad of [{text:'You will definitely meet someone special on your walk.'},{text:'You may hear about a pregnancy today.'},{whisper:'By tonight, a pregnancy may change your plans.'}]){
+  output={...good,...bad};await assert.rejects(personalOmen({},model,sky));
+ }
+ output=good;allow=false;await assert.rejects(personalOmen({},model,sky));
+});
