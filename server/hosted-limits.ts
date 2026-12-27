@@ -29,7 +29,9 @@ export function hostedAccounting(env:Env,viewer:string|null,action:string):Hoste
  const base=env('SUPABASE_URL'),key=env('SUPABASE_SERVICE_ROLE_KEY');
  let admitted:Promise<unknown>|undefined;
  async function rpc(name:string,args:object){
-  const response=await fetch(`${base}/rest/v1/rpc/${name}`,{method:'POST',headers:{apikey:key!,authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(args),signal:AbortSignal.timeout(5000)});
+  const headers:Record<string,string>={apikey:key!,authorization:`Bearer ${key}`,'Content-Type':'application/json'};
+  if(viewer&&(name==='reserve_ai_spend'||name==='reserve_ai_neurons'))headers['x-crystal-viewer']=viewer;
+  const response=await fetch(`${base}/rest/v1/rpc/${name}`,{method:'POST',headers,body:JSON.stringify(args),signal:AbortSignal.timeout(5000)});
   if(response.status===204&&['admit_ai_request','settle_ai_neurons','settle_ai_spend'].includes(name))return;
   const value=await response.json().catch(()=>{throw new BillingError('Readings are unavailable right now. Please try again later.',503)});
   if(!response.ok){
