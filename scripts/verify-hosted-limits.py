@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Drive the actual hosted migration on disposable Postgres, including concurrent callers."""
 import concurrent.futures
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -102,12 +103,18 @@ with tempfile.TemporaryDirectory(prefix='hosted-limits-', dir=os.environ.get('TM
         other = '10000000-0000-4000-8000-000000000002'
         sql(f"insert into auth.users values('{other}');")
 
-        def hold(viewer, amount, free, account='a'*32):
+        def hold(viewer, amount, free, account='a'*32, *, caller=None, uid=None):
             key = str(uuid.uuid4())
-            headers = f"""set request.headers='{{"x-crystal-viewer":"{viewer}"}}';""" if viewer else ''
+            headers = {}
+            if viewer:
+                headers['x-crystal-viewer'] = viewer
+            if caller:
+                headers['x-crystal-caller'] = caller
+            claims = f"set request.jwt.claim.sub='{uid}';" if uid else ''
             call = f"reserve_ai_neurons('{key}','{account}',{amount})" if free else f"reserve_ai_spend('{key}',{amount})"
+            request = f"set role service_role; {claims} set request.headers='{json.dumps(headers)}';"
             try:
-                return key if key in sql(f'set role service_role; {headers} select public.{call}') else None
+                return key if key in sql(f'{request} select public.{call}') else None
             except AssertionError as error:
                 if free or 'AI daily quota reached' not in str(error):
                     raise
@@ -127,10 +134,23 @@ with tempfile.TemporaryDirectory(prefix='hosted-limits-', dir=os.environ.get('TM
             sql(f"set role service_role; select public.{settle}('{last}',1);")
             assert hold(user, (cap-1)%maximum-1, free)
             assert not hold(user, 1, free)
-            # Legacy or system calls cannot bypass the ceiling by omitting identity.
+            # The Sky marker must never override a verified viewer or user JWT.
+            assert not hold(user, 1, free, caller='sky')
+            assert not hold(None, 1, free, caller='sky', uid=user)
+            # Fill the legacy allowance exactly. Sky can still use the global ledger.
             for _ in range(cap//maximum):
                 assert hold(None, maximum, free)
-            assert not hold(None, maximum, free)
+            assert hold(None, 1, free, caller='sky')
+            assert hold(None, cap%maximum, free), 'Sky consumed the legacy allowance'
+            assert not hold(None, 1, free)
+            assert not hold(None, 1, free, caller='other')
+            ledger = "ai_daily_neurons where account=repeat('a',32)" if free else "ai_monthly_spend"
+            before = int(sql(f'select reserved from public.{ledger}'))
+            assert hold(None, maximum, free, caller=' SkY '), f'Sky blocked by legacy quota (neurons={free})'
+            assert int(sql(f'select reserved from public.{ledger}')) == before + maximum
+            assert not hold(None, 1, free)
+            assert not hold(user, 1, free)
+        print('PASS Sky uses global capacity independently of exhausted legacy and viewer quotas')
         print('PASS per-viewer daily spend and neurons: concurrent ceiling, settlement and independent second viewer')
         sql('truncate public.ai_monthly_spend,public.ai_spend_reservations,public.ai_daily_neurons,public.ai_neuron_reservations;')
 
