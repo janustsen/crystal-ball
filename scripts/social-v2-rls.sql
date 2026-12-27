@@ -79,6 +79,7 @@ set role authenticated;
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
 select public.create_circle() as other_circle \gset
 select proof.reject(format('select public.request_circle_invite(%L,''adult_two'')',:'other_circle'),'P0001');
+select public.leave_circle(:'other_circle');
 reset role;
 update public.circle_requests set declined_at=now()-interval '24 hours' where id=:'request';
 set role authenticated;

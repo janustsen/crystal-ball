@@ -1,5 +1,9 @@
 \set QUIET 1
 begin;
+select proof.assert((select relrowsecurity from pg_class where oid='public.star_blocks'::regclass),'star blocks use RLS');
+select proof.assert(not has_function_privilege('anon','public.retire_push(uuid,text,text)','execute')
+ and not has_function_privilege('authenticated','social_private.star_blocked(uuid,uuid)','execute')
+ and not has_function_privilege('authenticated','social_private.register_push(text,boolean)','execute'),'private helpers are not exposed');
 insert into auth.users(id,is_anonymous)
  select ('af000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid,i between 2 and 4 from generate_series(1,9) i;
 insert into public.social_profiles(user_id,age_band,handle,packs)
@@ -34,7 +38,9 @@ select proof.reject($q$select public.report_star('af000000-0000-0000-0000-000000
 set request.jwt.claim.sub='af000000-0000-0000-0000-000000000001';
 select proof.assert(exists(select from public.tonights_sky() where id='af000000-0000-0000-0000-000000000005'),'three anonymous accounts cannot hide for others');
 
+select public.set_school('sfusd-lowell');
 set role service_role;
+select proof.assert((select school_id is not null from public.sky_omen_targets('2026-10-09') limit 1),'populated schools precede Circles');
 select proof.assert((select array_agg(circle_id order by ordinality)=array['af100000-0000-0000-0000-000000000002'::uuid,'af100000-0000-0000-0000-000000000001']
  from public.sky_omen_targets('2026-10-09') with ordinality where circle_id::text like 'af100000%'),'oldest shared Circle first');
 select public.sync_social_profile(auth.uid(),'teen',null);
@@ -93,14 +99,17 @@ select proof.assert(exists(select from public.claim_social_pushes() where id=:'j
 select proof.assert((select attempts=5 and next_attempt_at=now()+interval '80 minutes' from public.social_notifications where id=:'job'),'social exponential backoff');
 update public.social_notifications set claimed_until=null,next_attempt_at=now() where id=:'job';
 select proof.assert(not exists(select from public.claim_social_pushes() where id=:'job'),'sixth claim denied');
+select id as rejected from public.social_notifications where user_id=auth.uid() and id<>:'job' and kind='joined' limit 1 \gset
 set role authenticated;
 select public.set_social_push(repeat('d',64));
 set role service_role;
-select public.retire_push(:'job','joined',repeat('c',64));
+select proof.assert(public.retire_push(:'rejected','joined',repeat('c',64)),'retire claimed social push');
+select proof.assert((select attempts=1 and next_attempt_at='infinity' and delivered_at is null from public.social_notifications where id=:'rejected'),'permanent rejection does not invent deliveries or retries');
+select proof.assert(not public.retire_push(:'rejected','joined',repeat('d',64)),'replayed retirement cannot delete a replacement');
 select proof.assert(exists(select from public.social_push_tokens where user_id=auth.uid() and token=repeat('d',64)),'stale rejection preserves replacement token');
-insert into public.sky_pushes(user_id,week,attempts) values(auth.uid(),current_date,1) returning id as sky_job \gset
+insert into public.sky_pushes(user_id,week,attempts,claimed_until) values(auth.uid(),current_date,1,now()+interval '5 minutes') returning id as sky_job \gset
 select public.retire_push(:'sky_job','sky',repeat('d',64));
 select proof.assert(not exists(select from public.social_push_tokens where user_id=auth.uid()),'invalid token removed');
-select proof.assert((select attempts=5 and delivered_at is null from public.sky_pushes where id=:'sky_job'),'rejected Sky push retires without recording delivery');
+select proof.assert((select attempts=1 and next_attempt_at='infinity' and delivered_at is null from public.sky_pushes where id=:'sky_job'),'rejected Sky push retires without recording delivery');
 rollback;
 \echo 'PASS: anonymous isolation, reporting, age history, ordering, daily AI limits, token ownership and bounded retries'

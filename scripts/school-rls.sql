@@ -15,6 +15,7 @@ select proof.reject('select * from public.school_circle_suggestions()','42501');
 reset role;
 set role authenticated;
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
+select proof.reject('select public.set_school(''invented-school'')','23503');
 select public.set_school('sfusd-lowell');
 select proof.assert((select school_id='sfusd-lowell' from public.social_profiles),'school stored on own profile');
 reset role;
@@ -24,7 +25,6 @@ reset role;
 set role authenticated;
 select proof.assert((select school_id='sfusd-lowell' from public.social_profiles),'profile sync preserves school');
 select proof.reject('update public.social_profiles set school_id=''sfusd-lincoln''','42501');
-select proof.reject('select public.set_school(''invented-school'')','23503');
 select public.create_circle() as school_circle \gset
 select public.invite_to_circle(:'school_circle') as school_invite \gset
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002';
