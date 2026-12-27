@@ -255,6 +255,7 @@ set request.jwt.claim.sub='00000000-0000-0000-0000-000000000003';
 select proof.assert((select resonances=0 from public.tonights_sky() where id=:'reported_star'),'blocked prior resonance and report no longer affect public counts');
 reset role;
 delete from public.social_blocks;
+delete from public.star_blocks;
 set role authenticated;
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
 select public.block_person(member=>'00000000-0000-0000-0000-000000000002');

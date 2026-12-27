@@ -30,6 +30,8 @@ update public.social_profiles set age_band='unknown' where user_id='00000000-000
 set role authenticated;
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
 select proof.assert((select count(*)=0 from public.search_handles('teen')),'adult at school cannot discover teens');
+select proof.assert(not exists(select from public.search_handles('@@')) and not exists(select from public.search_handles('@a')),'strip @ before enforcing two characters');
+select proof.assert(exists(select from public.search_handles(' @@AD ')),'normalized two-character prefix matches');
 select proof.reject(format('select public.request_circle_invite(%L,''teen_one'')',:'c'),'P0001');
 reset role;
 savepoint discovery_matrix;
@@ -75,6 +77,11 @@ reset role;
 select proof.assert((select count(*)=0 from public.social_notifications where user_id='00000000-0000-0000-0000-000000000001'),'decline sends nothing');
 set role authenticated;
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
+select public.create_circle() as other_circle \gset
+select proof.reject(format('select public.request_circle_invite(%L,''adult_two'')',:'other_circle'),'P0001');
+reset role;
+update public.circle_requests set declined_at=now()-interval '24 hours' where id=:'request';
+set role authenticated;
 select public.request_circle_invite(:'c','adult_two');
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002';
 select id as request from public.circle_inbox() \gset
@@ -126,6 +133,9 @@ set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
 select public.invite_to_circle(:'c') as transfer_invite \gset
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000004';
 select public.join_circle(:'transfer_invite');
+reset role;
+update public.social_profiles set school_changed_at=now()-interval '30 days' where user_id=auth.uid();
+set role authenticated;
 select public.set_school('sfusd-lowell');
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002';
 select public.set_school('sfusd-lowell');
@@ -171,7 +181,7 @@ set role service_role;
 select proof.assert((select count(*)>0 from public.claim_social_pushes()),'trusted worker can lease allowed notifications');
 select proof.assert((select count(*)=0 from public.claim_social_pushes()),'active delivery lease prevents duplicate concurrent claims');
 reset role;
--- Twenty pending requests per sender/day; a decline releases one pending slot.
+-- All twenty requests count for the UTC day even after a decline.
 insert into auth.users select ('60000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid from generate_series(1,21) i;
 insert into public.social_profiles(user_id,age_band,handle,display_name) select id,'adult','limit_'||right(id::text,2),'Limit user' from auth.users where id::text like '60000000%';
 set role authenticated;
@@ -183,7 +193,7 @@ set request.jwt.claim.sub='60000000-0000-0000-0000-000000000001';
 select id as limit_request from public.circle_inbox() \gset
 select public.answer_circle_invite(:'limit_request',false);
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002';
-select public.request_circle_invite(:'c','limit_21');
+select proof.reject(format('select public.request_circle_invite(%L,''limit_21'')',:'c'),'P0001');
 set role anon;
 select proof.reject('select public.search_handles(''adult'')','42501');
 select proof.reject('select * from public.circle_forecasts','42501');
