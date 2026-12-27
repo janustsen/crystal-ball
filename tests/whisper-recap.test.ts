@@ -78,7 +78,7 @@ test('an extra sentence in the whisper or omen is repaired once, then fails clos
  const reply=(value:object)=>new Response(JSON.stringify({message:{content:JSON.stringify(value)}}));
  try{
   for(const extra of [{...good,whisper:'By tonight, a small plan may change. Keep an open mind.'},{...good,text:'A small door opens today. Walk through it.'}]){
-   let calls=0;globalThis.fetch=async()=>reply(calls++===0?extra:good);
+   let calls=0;globalThis.fetch=async(_url,init)=>JSON.parse(String(init?.body)).format.properties.category?reply({category:'allow'}):reply(calls++===0?extra:good);
    assert.deepEqual(await personalOmen({},provider(()=>undefined,160),skyOn('2026-10-14')),good,'the repair returns one sentence');assert.equal(calls,2);
    calls=0;globalThis.fetch=async()=>{calls++;return reply(extra)};
    await assert.rejects(personalOmen({},provider(()=>undefined,160),skyOn('2026-10-14')));assert.equal(calls,2,'an unrepaired extra sentence fails closed');

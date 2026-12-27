@@ -158,7 +158,7 @@ for(const friend of [false,true])test(`${friend?'friend':'personal'} reused clie
 
 test('every ask identity field participates in the server ledger key',async t=>{
  boundary(t,{plus:true});const meter=billing(env())!;
- const original={question:'Will I finish my course?',friend:false};
+ const original={action:'predict' as const,question:'Will I finish my course?',friend:false};
  const first=await meter.authorizeCharge(viewer,requestId,original);await meter.charge(viewer,first);
  const keys=new Set([first]);
  for(const change of [{question:'Will I finish another course?'},{friend:true},{personName:'Alex'},{circle:'circle'},{member:'member'},{firstName:'Alex'}]){
@@ -170,7 +170,7 @@ test('every ask identity field participates in the server ledger key',async t=>{
   assert.equal(await meter.authorizeCharge(viewer,requestId,ask),key);
   assert.equal((await meter.charge(viewer,key)).used,keys.size);
  }
- assert.equal(await meter.authorizeCharge(viewer,requestId,{friend:false,question:'  Will I finish my course?  '}),first);
+ assert.equal(await meter.authorizeCharge(viewer,requestId,{action:'predict',friend:false,question:'  Will I finish my course?  '}),first);
 });
 
 test('balances require an owner and a database timestamp with microsecond precision',()=>{
@@ -287,6 +287,12 @@ test('Year ahead balances grant ownership, preserve same-owner months and reject
  }
  for(const yearAhead of [true,false,'annual',{},[]])assert.equal(validBalance({...balance(),yearAhead}),false);
  assert.equal(validBalance({...balance(),yearAhead:null}),true);
+});
+
+test('concurrent client sync shares the per-user store request',async t=>{
+ const b=boundary(t,{});
+ await Promise.all([billing(env())!.sync(viewer),billing(env())!.sync(viewer)]);
+ assert.equal(b.calls.filter(c=>c.path.includes('/subscribers/')).length,1);
 });
 
 test('recent profile sync returns the ledger without calling RevenueCat',async t=>{

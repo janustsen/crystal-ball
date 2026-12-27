@@ -72,25 +72,45 @@ export function Store({children}:React.PropsWithChildren){
   if(!ready)throw new Error('Please wait for your archive.');
   return withArchiveLock(async()=>{
    await writes.catch(()=>{});await uploads.catch(()=>{});
+   const previous=current.current,clock=serverClock.current;
+   const session=mode==='restore'?await supabase?.auth.getSession():null;
+   if(session?.error)throw session.error;
+   const prior=session?.data.session;
    accountVersion.current++;
    change(s=>({...s,chartWeather:undefined}));
-   try{await authenticate()}finally{
+   try{
+    await authenticate();
+    let next=current.current;
     if(serverMetered){
      const owner=await anonymousOwner();
-     if(current.current.balanceSnapshot?.owner!==owner)change(s=>({...s,balanceSnapshot:undefined,yearAhead:undefined,plus:false,credits:0,starter:undefined,usage:{day:new Date().toISOString().slice(0,10),count:0}}));
-     const next=await balanced(current.current,await loadBalance());change(()=>next);
+     if(next.balanceSnapshot?.owner!==owner)next={...next,balanceSnapshot:undefined,yearAhead:undefined,plus:false,credits:0,starter:undefined,usage:{day:new Date().toISOString().slice(0,10),count:0}};
+     next=await balanced(next,await loadBalance());
+     if(mode==='save')change(()=>next);
     }
+    if(mode==='restore'){
+     next=await restoreBackup(next);
+     if(previous.backupOwner!==next.backupOwner){await forgetOmen(AsyncStorage);await updateOmenWidget(null,true)}
+    }else{
+     const active=await supabase?.auth.getSession();
+     if(active?.error)throw active.error;
+     if(!active?.data.session||active.data.session.user.is_anonymous)throw new Error('Sign in with Apple to back up.');
+     next={...next,backupOwner:active.data.session.user.id};
+     await mirror(next);
+    }
+    await AsyncStorage.setItem(key,JSON.stringify(next));change(()=>next);
+    if(mode==='restore'&&previous.backupOwner!==next.backupOwner)setAccountReset(n=>n+1);
+   }catch(error){
+    if(mode!=='restore')throw error;
+    serverClock.current=clock;change(()=>previous);
+    if(supabase){
+     const active=await supabase.auth.getSession().catch(()=>null);
+     if(!active||active.error||active.data.session?.user.id!==prior?.user.id){
+      const restored=prior?.refresh_token?await supabase.auth.setSession(prior).catch(()=>null):null;
+      if(!restored||restored.error||restored.data.user?.id!==prior?.user.id)await forgetAccountSession();
+     }
+    }
+    throw error;
    }
-   let next:AccountState;
-   if(mode==='restore')next=await restoreBackup(current.current);
-   else {
-    const session=await supabase?.auth.getSession();
-    if(session?.error)throw session.error;
-    if(!session?.data.session||session.data.session.user.is_anonymous)throw new Error('Sign in with Apple to back up.');
-    next={...current.current,backupOwner:session.data.session.user.id};
-    await mirror(next);
-   }
-   await AsyncStorage.setItem(key,JSON.stringify(next));change(()=>next);
   });
  }
  async function cleanupDeletedAccount(){

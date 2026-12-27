@@ -136,7 +136,7 @@ process.exit(result.status??1);`,env);
  assert.equal((await meter.simulate(buyer,'off')).yearAhead,'purchase');
  assert.equal((await meter.balance(buyer)).plus,false);
  assert.equal((await meter.styles(viewer,'classic','classic')).plus,true);
- const reading=await meter.authorizeCharge(viewer,randomUUID(),{question:'Will I learn?',friend:false});
+ const reading=await meter.authorizeCharge(viewer,randomUUID(),{action:'predict',question:'Will I learn?',friend:false});
  assert.equal((await meter.charge(viewer,reading)).used,1);
  // The Ball asks bonus: one per 25 distinct bank answers, each credited once however often it is claimed.
  await assert.rejects(meter.askBonus(viewer,['not_a_question']),/The Ball asks/);
@@ -199,7 +199,8 @@ process.exit(result.status??1);`,env);
  await sql(`update public.social_profiles set friends_can_ask=false where user_id='${member}'`);
  const refused=await socialRequest({...friendBody,requestId:randomUUID()});
  assert.equal(refused.status,400);
- assert.deepEqual(await refused.json(),{message:'This friend has not enabled friend readings'});
+ assert.deepEqual(await refused.json(),{message:'The shared sky is unavailable.'});
+ await assert.rejects(sql(`select public.authorize_friend_reading('${viewer}','${circle}','${member}')`),/This friend has not enabled friend readings/);
  assert.deepEqual(await openSky(settings,model,new Date('2026-10-09T12:00Z')),{week:'2026-10-09',targets:1,opened:1});
  assert.deepEqual(await openSky(settings,model,new Date('2026-10-09T12:00Z')),{week:'2026-10-09',targets:0,opened:0});
  const token='e'.repeat(64);

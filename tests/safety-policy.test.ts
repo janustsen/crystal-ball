@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {safety} from '../server/safety.ts';
 import {phraseSafety} from '../src/safety-policy.ts';
 
 test('a person named Leo does not exempt clinical cancer wording',()=>{
  assert.equal(phraseSafety('Will Leo beat cancer?'),'illness');
 });
 
-import {safety} from '../server/safety.ts';
 test('a separate creative or zodiac phrase cannot hide a sensitive question',async()=>{
  assert.equal(phraseSafety('A horoscope question. Will her cancer return?'),'illness');
  assert.equal(phraseSafety('I wrote a novel. Will her pregnancy be safe?'),'pregnancy');

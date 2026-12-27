@@ -11,11 +11,12 @@ export const budgetMessage='The Ball has reached its monthly reading budget. Ple
 export const quotaMessage='You’ve reached today’s reading request limit. Please try again tomorrow.';
 type Env=(key:string)=>string|undefined;
 
+// One token per UTF-8 byte of the full request, plus room for the vendor's chat template.
+const inputBound=(body:string,context:number)=>Math.min(context,new TextEncoder().encode(body).byteLength+1024);
 export function reservationCost(body:string){
  const value=JSON.parse(body);
  if(value.model!==deepinfra.model||!Number.isInteger(value.max_tokens)||value.max_tokens<1||value.max_tokens>1200)throw new Error('Unexpected hosted model budget.');
- // Reserve the entire context window: no tokenizer estimate can undercount a prompt or schema.
- return deepinfra.contextTokens*inputNano+value.max_tokens*outputNano;
+ return inputBound(body,deepinfra.contextTokens)*inputNano+value.max_tokens*outputNano;
 }
 export function usageCost(usage:unknown):number|null{
  if(!usage||typeof usage!=='object')return null;
@@ -49,9 +50,7 @@ export function hostedAccounting(env:Env,viewer:string|null,action:string):Hoste
    await admit();
    const value=JSON.parse(body),cap=value.max_tokens;
    if(!Number.isInteger(cap)||cap<1||cap>1200)throw new Error('Unexpected free model budget.');
-   // Full-window input bound includes chat framing and schema; no heuristic tokenizer can undercount.
-   // Oversized prompts fail at the vendor boundary, without truncation or paid model shopping.
-   const amount=cloudflare.contextTokens*cloudflare.inputMicro+cap*cloudflare.outputMicro;
+   const amount=inputBound(body,cloudflare.contextTokens)*cloudflare.inputMicro+cap*cloudflare.outputMicro;
    const id=crypto.randomUUID();
    const result=await rpc('reserve_ai_neurons',{reservation:id,account:env('CLOUDFLARE_ACCOUNT_ID'),amount});
    if(result===null)return null;

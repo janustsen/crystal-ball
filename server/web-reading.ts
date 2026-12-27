@@ -22,8 +22,7 @@ export function webReadings(env:Env){
  async function claim(request:Request,proof:unknown):Promise<Claim>{
   const p=proof as WebReading;
   if(!p||typeof p!=='object'||typeof p.browser!=='string'||!uuid.test(p.browser)||![utcDay(),utcDay(1)].includes(p.day)||typeof p.nonce!=='string'||p.nonce.length>16||!validProof(p))throw new BillingError('Please reload the page and try again.',400);
-  // ponytail: first X-Forwarded-For entry is the client IP on Supabase; a spoofed header still meets the browser check and global cap.
-  const ip=request.headers.get('x-forwarded-for')?.split(',')[0].trim()||'unknown';
+  const ip=request.headers.get('cf-connecting-ip')?.trim()||request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim()||'unknown';
   const today=utcDay(),claimed={browser:p.browser.toLowerCase(),network:sha256(`${salt}:${ip}`),day:today,expires_at:new Date(Date.now()+600_000).toISOString()};
   let outcome:unknown;
   if(base&&key){const result=await rpc('claim_web_reading',{browser:claimed.browser,network:claimed.network,daily_cap:cap});outcome=result.outcome;claimed.day=result.day;claimed.expires_at=result.expires_at;}

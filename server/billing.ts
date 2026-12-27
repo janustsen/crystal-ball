@@ -3,12 +3,14 @@ import {matchesAuthorization} from './authorization.ts';
 import {serverRpcs,type ServerRpc} from './rpc.ts';
 import {assignEdition,isStyle} from '../src/delight.ts';
 import {noReadings,packReadings,packs,plans,plusEntitlement,readingsLeft,validBalance,type Balance} from '../src/billing.ts';
-import type {Prediction} from '../src/types.ts';
+import type {Prediction,ReadingContext} from '../src/types.ts';
 import {isAskId,maxAskBonuses} from '../src/ball-asks.ts';
 import {askBonuses} from '../src/billing.ts';
 type Env=(key:string)=>string|undefined;
 export class BillingError extends PublicError{constructor(message:string,readonly status:number){super(message)}}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Share a pending store check across requests in this worker until the profile timestamp is written.
+const syncing=new Map<string,Promise<Balance>>();
 const periodDays={week:7,month:30,year:365};
 export const plusStyles='Ball and card styles are a Plus extra.';
 
@@ -50,10 +52,10 @@ export function billing(env:Env){
   return value.id as string;
  }
  // One ledger entry per ask (client key + everything that shapes the forecast): a retry is free once, then charged again.
- async function authorizeCharge(viewer:string,key:unknown,ask:{question:string;friend:boolean;personName?:string;circle?:string;member?:string;firstName?:string;facts?:Record<string,string>}){
+ async function authorizeCharge(viewer:string,key:unknown,ask:ReadingContext&{action:'predict'|'bond'|'friend';bond?:boolean;question:string;friend:boolean;circle?:string;member?:string;firstName?:string;facts?:Record<string,string>}){
   if(typeof key!=='string'||!uuid.test(key))throw new BillingError('Please start this question again.',400);
   const facts=Object.entries(ask.facts??{}).sort(([a],[b])=>a<b?-1:a>b?1:0);
-  const identity=JSON.stringify([key.toLowerCase(),ask.question.trim(),ask.friend,ask.personName??null,ask.circle??null,ask.member??null,ask.firstName??null,facts]);
+  const identity=JSON.stringify([key.toLowerCase(),ask.question.trim(),ask.friend,ask.personName??null,ask.circle??null,ask.member??null,ask.firstName??null,facts,ask.action,ask.timing??null,ask.bond===true,ask.localDate??null,ask.viewerBirthday??null,ask.viewerChart?.moonSign??null,ask.viewerChart?.risingSign??null]);
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(identity));
   const reading=`ask:${Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')}`;
   const response=await fetch(`${base}/rest/v1/reading_charges?user_id=eq.${encodeURIComponent(viewer)}&reading_id=eq.${encodeURIComponent(reading)}&select=reading_id,uses`,{headers:service,signal:AbortSignal.timeout(5000)});
@@ -62,6 +64,21 @@ export function billing(env:Env){
   const freeRetry=charges.length>0&&(charges[0].uses??1)<2;
   if(!freeRetry&&readingsLeft(await rpc('reading_balance',{viewer}))<=0)throw new BillingError(noReadings,402);
   return reading;
+ }
+ function sync(viewer:string){
+  const id=`${base}:${viewer}`;
+  const pending=syncing.get(id);
+  if(pending)return pending;
+  const work=syncIfStale(viewer).finally(()=>syncing.delete(id));
+  syncing.set(id,work);
+  return work;
+ }
+ async function syncIfStale(viewer:string){
+  const response=await fetch(`${base}/rest/v1/social_profiles?user_id=eq.${encodeURIComponent(viewer)}&select=store_synced_at`,{headers:service,signal:AbortSignal.timeout(5000)});
+  if(!response.ok)throw new BillingError('The store could not be checked. Please try again.',503);
+  const [profile]=await response.json();
+  if(Date.parse(profile?.store_synced_at)>Date.now()-60_000)return rpc('reading_balance',{viewer});
+  return reconcile(viewer);
  }
  async function reconcile(viewer:string){
   const secret=env('REVENUECAT_SECRET_KEY');if(!secret)throw new BillingError('Store purchases are not connected yet.',503);
@@ -114,27 +131,48 @@ export function billing(env:Env){
    return typeof saved==='string'?saved:text;
   }catch(error){await call('release_chart_weather',{}).catch(()=>{});throw error}
  }
- return {user,reconcile,simulate,styles,askBonus,authorizeCharge,edition,chartWeather,balance:(viewer:string)=>rpc('reading_balance',{viewer}),charge:(viewer:string,reading:string)=>rpc('charge_reading',{viewer,reading})};
+ return {user,reconcile,sync,simulate,styles,askBonus,authorizeCharge,edition,chartWeather,balance:(viewer:string)=>rpc('reading_balance',{viewer}),charge:(viewer:string,reading:string)=>rpc('charge_reading',{viewer,reading})};
 }
 export type Billing=NonNullable<ReturnType<typeof billing>>;
 
-export function billingHandler(env:Env){
+async function billingBody(request:Request){
+ const limit=20_000,tooLarge=new BillingError('Request too large.',413);
+ if(Number(request.headers.get('content-length'))>limit)throw tooLarge;
+ const reader=request.body?.getReader();
+ if(!reader)throw new BillingError('Missing request body.',400);
+ const bytes=new Uint8Array(limit);
+ let size=0;
+ for(;;){
+  const {done,value}=await reader.read();
+  if(done)break;
+  if(size+value.length>limit){void reader.cancel().catch(()=>{});throw tooLarge}
+  bytes.set(value,size);size+=value.length;
+ }
+ try{return JSON.parse(new TextDecoder().decode(bytes.subarray(0,size)))}
+ catch{throw new BillingError('Invalid request body.',400)}
+}
+
+export function billingHandler(env:Env,webhookOnly=false){
  const service=billing(env);
  return async(request:Request,headers:Record<string,string>):Promise<Response>=>{
   const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers});
   if(request.method!=='POST')return reply({message:'Use POST.'},405);
   try{
-   if(new URL(request.url).pathname.endsWith('/revenuecat')){
+   const path=new URL(request.url).pathname;
+   if(path==='/revenuecat'||path==='/functions/v1/revenuecat'){
     // RevenueCat sends the dashboard-configured Authorization value verbatim; any event triggers a full reconcile.
     const secret=env('REVENUECAT_WEBHOOK_AUTH');
     if(!service||!secret||!matchesAuthorization(request,secret))return reply({message:'Unauthorized.'},401);
-    for(const viewer of webhookUsers(await request.json()))await service.reconcile(viewer);
+    const body=await billingBody(request);
+    if(!body?.event||typeof body.event!=='object'||Array.isArray(body.event)||'action' in body)return reply({message:'Expected a webhook event.'},400);
+    for(const viewer of webhookUsers(body))await service.reconcile(viewer);
     return reply({ok:true});
    }
+   if(webhookOnly||!path.endsWith('/billing'))return reply({message:'Not found.'},404);
    if(!service)return reply({message:'Purchases are not connected in this preview.'},503);
-   const viewer=await service.user(request),body=await request.json().catch(()=>null);
+   const viewer=await service.user(request),body=await billingBody(request);
    if(body?.action==='balance')return reply(await service.balance(viewer));
-   if(body?.action==='sync')return reply(await service.reconcile(viewer));
+   if(body?.action==='sync')return reply(await service.sync(viewer));
    if(body?.action==='styles')return reply(await service.styles(viewer,body.ball,body.card));
    if(body?.action==='askBonus')return reply(await service.askBonus(viewer,body.answered));
    if(body?.action==='simulate')return reply(await service.simulate(viewer,body.kind));

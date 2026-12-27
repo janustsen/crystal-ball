@@ -66,10 +66,25 @@ test('permanent APNs rejections finish both queues without counting as delivery'
   const url=String(input);
   if(url.endsWith('/claim_sky_pushes'))return Response.json([{id:'gone',kind:'sky',token:'b'.repeat(64)}]);
   if(url.endsWith('/claim_social_pushes'))return Response.json([{id:'bad',kind:'seal',token:nativeToken},{id:'malformed',kind:'invite',token:'bad'}]);
+  if(url.endsWith('/retire_push'))return Response.json({code:'PGRST202'},{status:404});
   if(url.includes('/finish_')){finished.push(url.split('/').at(-1)+':'+JSON.parse(String(init?.body)).notification);return new Response(null,{status:204})}
   sent.push(url);return new Response(null,{status:url.endsWith(nativeToken)?400:410});
  };
  const env=(key:string)=>({SUPABASE_URL:'http://db.local',SUPABASE_SERVICE_ROLE_KEY:'fixture',...appleFixture}[key as keyof typeof appleFixture|'SUPABASE_URL'|'SUPABASE_SERVICE_ROLE_KEY']);
  assert.deepEqual(await deliverSocialPushes(env,transport),{queued:3,accepted:0});
  assert.equal(sent.length,2);assert.deepEqual(finished,['finish_social_push:bad','finish_social_push:malformed','finish_sky_push:gone']);
+});
+
+test('retiring a job disables only its rejected device token',async()=>{
+ const retired:unknown[]=[];
+ const transport:typeof fetch=async(input,init)=>{
+  const url=String(input);
+  if(url.endsWith('/claim_sky_pushes'))return Response.json([]);
+  if(url.endsWith('/claim_social_pushes'))return Response.json(['a','b','c'].map(id=>({id,kind:'invite',token:id.repeat(64)})));
+  if(url.endsWith('/retire_push')){retired.push(JSON.parse(String(init?.body)));return Response.json(true)}
+  return Response.json({reason:url.endsWith('a')?'BadDeviceToken':'BadPriority'},{status:url.endsWith('c')?410:400});
+ };
+ const env=(key:string)=>({SUPABASE_URL:'http://db.local',SUPABASE_SERVICE_ROLE_KEY:'fixture',...appleFixture}[key as keyof typeof appleFixture|'SUPABASE_URL'|'SUPABASE_SERVICE_ROLE_KEY']);
+ assert.deepEqual(await deliverSocialPushes(env,transport),{queued:3,accepted:0});
+ assert.deepEqual(retired,['a','b','c'].map(id=>({notification:id,kind:'invite',invalid_token:id==='b'?null:id.repeat(64)})));
 });

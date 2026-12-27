@@ -1,9 +1,9 @@
 import {PublicError} from '../src/public-error.ts';
-import {cloudflare,cloudflareEndpoint,deepinfra} from './hosted-config.ts';
+import {cloudflareEndpoint,deepinfra} from './hosted-config.ts';
 export type JsonSchema = Record<string, unknown>;
 export type Validation = boolean | {valid: boolean; feedback: string};
 export type Validator = (value: unknown) => Validation | Promise<Validation>;
-// `signal` cancels the call, including its repair attempt, once its caller has given up.
+// Cancellation stops new calls and repairs. Funded requests already sent must finish accounting.
 export interface ModelProvider { json<T>(system: string, input: unknown, schema: JsonSchema, valid: Validator, signal?: AbortSignal): Promise<T> }
 
 export interface HostedAccounting {
@@ -37,6 +37,18 @@ export function provider(env:(key:string)=>string|undefined,maxTokens?:number,ti
  return validatedProvider(async(messages,schema,signal)=>{
     signal=deadline?AbortSignal.any([deadline,...(signal?[signal]:[])]):signal;
     signal?.throwIfAborted();
+    async function dispatch(endpoint:string,body:string,key?:string,hold?:{id:string;settle:HostedAccounting['settle']}){
+      try{signal?.throwIfAborted()}catch(error){
+        if(hold)await hold.settle(hold.id,{prompt_tokens:0,completion_tokens:0});
+        throw error;
+      }
+      const cancel=hold?deadline:signal;
+      const response=await fetch(endpoint,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',...(key?{Authorization:`Bearer ${key}`}:{})},body,signal:AbortSignal.any([AbortSignal.timeout(timeoutMs),...(cancel?[cancel]:[])])});
+      if(!response.ok)throw new Error(`Model unavailable (${response.status}).`);
+      const raw=await response.json();
+      if(hold)await hold.settle(hold.id,raw.result?.usage??raw.usage);
+      return raw;
+    }
     if(hosted&&accounting){
       await accounting.admit();
       signal?.throwIfAborted();
@@ -46,13 +58,9 @@ export function provider(env:(key:string)=>string|undefined,maxTokens?:number,ti
         const body=JSON.stringify({messages,temperature:0,max_tokens:maxTokens??1200,stream:false,response_format:{type:'json_schema',json_schema:schema}});
         const reservation=await accounting.reserveFree(body);
         if(reservation){
-          signal?.throwIfAborted();
-          const response=await fetch(endpoint,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env('CLOUDFLARE_API_TOKEN')}`},body,signal:signal?AbortSignal.any([AbortSignal.timeout(timeoutMs),signal]):AbortSignal.timeout(timeoutMs)});
-          if(!response.ok)throw new Error(`Model unavailable (${response.status}).`);
-          const raw=await response.json();
+          const raw=await dispatch(endpoint,body,env('CLOUDFLARE_API_TOKEN'),{id:reservation,settle:accounting.settleFree});
           const content=raw.result?.response;
           if(raw.success!==true||(typeof content!=='string'&&(!content||typeof content!=='object'||Array.isArray(content))))throw new Error('Cloudflare response unavailable.');
-          await accounting.settleFree(reservation,raw.result.usage);
           return typeof content==='string'?content:JSON.stringify(content);
         }
       }
@@ -73,11 +81,7 @@ export function provider(env:(key:string)=>string|undefined,maxTokens?:number,ti
     signal?.throwIfAborted();
     const serialized=JSON.stringify(body);
     const reservation=hosted&&accounting?await accounting.reserve(serialized):undefined;
-    signal?.throwIfAborted();
-    const response = await fetch(endpoint, {method: 'POST', redirect: 'error', headers: {'Content-Type': 'application/json', ...(hosted ? {Authorization: `Bearer ${key}`} : {})}, body: serialized, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs),...(signal?[signal]:[])])});
-    if (!response.ok) throw new Error(`Model unavailable (${response.status}).`);
-    const raw = await response.json();
-    if(reservation&&accounting)await accounting.settle(reservation,raw.usage);
+    const raw=await dispatch(endpoint,serialized,hosted?key:undefined,reservation&&accounting?{id:reservation,settle:accounting.settle}:undefined);
     return hosted ? raw.choices?.[0]?.message?.content : raw.message?.content;
 
  });

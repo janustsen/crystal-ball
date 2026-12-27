@@ -8,6 +8,7 @@ import {requireAiConsent,type ModelProvider} from './provider.ts';
 import type {Prediction} from '../src/types.ts';
 import {isSkyPrompt,safeSealedHeadline,sunSigns,validFirstName} from '../src/social-policy.ts';
 import {safety} from './safety.ts';
+import {readingsLeft,noReadings} from '../src/billing.ts';
 import {BillingError,type Billing} from './billing.ts';
 import {assignEdition} from '../src/delight.ts';
 import {bondReading,withoutName} from './bond.ts';
@@ -72,6 +73,9 @@ export function socialHandler(env:(key:string)=>string|undefined,model:ModelProv
     if(typeof body.circle!=='string'||!/^[0-9a-f-]{36}$/i.test(body.circle)||typeof body.question!=='string'||body.question.trim().length<4||body.question.length>160)throw new PublicError('Choose a Circle and a question under 160 characters.');
     const members=await db(`circle_members?circle_id=eq.${body.circle}&user_id=eq.${encodeURIComponent(user.id)}&select=user_id`);
     if(!members.length)throw new PublicError('Join this Circle first.');
+    if(meter&&readingsLeft(await meter.balance(user.id))<=0)throw new BillingError(noReadings,402);
+    const open=await db(`circle_forecasts?circle_id=eq.${body.circle}&due_date=gt.${new Date().toISOString().slice(0,10)}&select=id&limit=1`);
+    if(open.length)throw new BillingError('This Circle already has an open forecast.',409);
     if(await safety(body.question,model))throw new PublicError('Try a gentler question for your Circle.');
     await moderateSocialLine(body.question,'seal',true,model);
     const result=await model.json<{headline:string;days:number}>(
@@ -91,7 +95,7 @@ export function socialHandler(env:(key:string)=>string|undefined,model:ModelProv
     if(!validFirstName(body.firstName)||typeof body.question!=='string'||body.question.length<4||body.question.length>500||typeof body.circle!=='string'||typeof body.member!=='string')throw new PublicError('Choose a friend and a question.');
     if(await safety(body.question,model))throw new PublicError('Try a gentler question for your friend.');
     const context=await db(serverRpcs.authorize_friend_reading,{viewer:user.id,target_circle:body.circle,target_member:body.member});
-    const charge=meter?await meter.authorizeCharge(user.id,body.requestId,{question:body.question,friend:true,circle:body.circle,member:body.member,firstName:body.firstName}):null;
+    const charge=meter?await meter.authorizeCharge(user.id,body.requestId,{action:'friend',bond:body.bond===true,localDate,viewerBirthday:birthday,viewerChart:chart,question:body.question,friend:true,circle:body.circle,member:body.member,firstName:body.firstName}):null;
     // A Bond reading with an opted-in friend goes deeper: their sun sign and shared themes shape the bond and its forecast.
     const bond=body.bond===true?await bondReading({name:body.firstName,sign:context.sun_sign??undefined,themes:context.themes},model,{viewerBirthday:birthday,viewerChart:plusChart,localDate}):null;
     if(bond&&bond.kind!=='ok')throw new PublicError(bond.kind==='blocked'?bond.message:'The mist is too thick. Please ask again.');

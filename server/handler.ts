@@ -47,6 +47,7 @@ export function handler(env:(key:string)=>string|undefined,injectedModel?:ModelP
    const plusChart=async(viewer:string|null)=>chart&&(!meter||(await meter.balance(viewer??await meter.user(request))).plus)?chart:undefined;
    const timing='timing'in body&&body.timing==='love'?'love' as const:undefined;
    if('timing'in body&&body.timing!==undefined&&!timing)throw new PublicError('Please choose a reading.');
+   if(teen&&timing==='love')throw new PublicError('Love timing is for adults only.');
    const context={viewerBirthday,ageConfirmed,personName,localDate,timing};
    const facts=raw as Facts,question=body.question.trim();
    if(body.action==='predict'&&'webReading'in body){
@@ -62,7 +63,7 @@ export function handler(env:(key:string)=>string|undefined,injectedModel?:ModelP
     // A signed-in app expects metering; an engine without billing config must not serve it free.
     if(!meter&&request.headers.get('authorization'))throw new BillingError('Readings are unavailable right now. Please try again later.',503);
     const viewer=meter?await meter.user(request):null;
-    const charge=viewer?await meter!.authorizeCharge(viewer,'requestId' in body?body.requestId:undefined,{question,friend:'friend' in body&&body.friend===true,personName,facts}):null;
+    const charge=viewer?await meter!.authorizeCharge(viewer,'requestId' in body?body.requestId:undefined,{...context,action:body.action,bond:body.action==='bond',viewerChart:chart,question,friend:'friend' in body&&body.friend===true,facts}):null;
     const readingContext={...context,viewerChart:await plusChart(viewer)};
     const result=body.action==='bond'?await bondReading({name:String(personName)},model,readingContext):await predict(question,facts,'friend'in body&&body.friend===true,model,readingContext);
     if(result.kind!=='ok')return new Response(JSON.stringify(result),{headers});

@@ -5,7 +5,7 @@ import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
 import {provider} from '../server/provider.ts';
 
-for(const transport of ['cloudflare','deepinfra'])test(`${transport} observes shared and caller cancellation before reservations, during fetch, and across repair`,async t=>{
+for(const transport of ['cloudflare','deepinfra'])test(`${transport} honors shared deadlines during funded fetches and cancels repairs`,async t=>{
  const config:Record<string,string>={MODEL_PROVIDER:'hosted',CLOUDFLARE_QUALITY_APPROVED:String(transport==='cloudflare'),CLOUDFLARE_WORKERS_PLAN:'free',CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),CLOUDFLARE_API_TOKEN:'fixture',DEEPINFRA_QUALITY_APPROVED:'true',DEEPINFRA_API_KEY:'fixture'};
  let reservations=0,calls=0,admissions=0;
  let onReserve=()=>{},onFetch:(signal:AbortSignal)=>Promise<Response>;
@@ -17,11 +17,9 @@ for(const transport of ['cloudflare','deepinfra'])test(`${transport} observes sh
  const duringReserve=new AbortController();onReserve=()=>duringReserve.abort(Error('reservation deadline'));
  await assert.rejects(provider(k=>config[k],undefined,45000,accounting,duringReserve.signal).json('',{}, {},()=>true),/reservation deadline/);
  assert.equal(calls,0);onReserve=()=>{};
- for(const source of ['deadline','caller']){
-  const deadline=new AbortController(),caller=new AbortController();
-  onFetch=signal=>new Promise((_resolve,reject)=>{signal.addEventListener('abort',()=>reject(signal.reason),{once:true});(source==='deadline'?deadline:caller).abort(Error(`${source} stopped fetch`))});
-  await assert.rejects(provider(k=>config[k],undefined,45000,accounting,deadline.signal).json('',{}, {},()=>true,caller.signal),/stopped fetch/);
- }
+ const deadline=new AbortController();
+ onFetch=async signal=>{deadline.abort(Error('deadline stopped fetch'));signal.throwIfAborted();throw Error('Deadline ignored')};
+ await assert.rejects(provider(k=>config[k],undefined,45000,accounting,deadline.signal).json('',{}, {},()=>true),/stopped fetch/);
  const shared=new AbortController();
  onFetch=async()=>Response.json(transport==='cloudflare'?{success:true,result:{response:'{"ok":true}',usage:{}}}:{choices:[{message:{content:'{"ok":true}'}}],usage:{}});
  const model=provider(k=>config[k],undefined,45000,accounting,shared.signal);

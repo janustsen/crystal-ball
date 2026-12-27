@@ -59,7 +59,9 @@ export async function restoreBackup(state:AccountState,client:SupabaseClient|nul
  const remembered=facts.data?.facts??{};
  if(!validFacts(remembered))throw new Error('Backup contains unreadable facts.');
  history.sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
- // The chart weather cache may be another account's; the server returns this account's month on request.
+ if(state.backupOwner!==user_id){
+  state={...state,birthday:undefined,sunSign:null,ageBand:null,birthTime:undefined,birthPlace:undefined,moonSign:undefined,risingSign:undefined,whispers:undefined,ritual:undefined,asks:undefined};
+ }
  const progress=asksOf(state),seen=[...new Set([...progress.seen,...selfAnswers(remembered,teenSafe(state)).map(({key})=>askFor(key)!.id)])];
  return {...state,facts:remembered,history,ladder:{...state.ladder,asked:Math.max(questionsAsked(state),history.length)},asks:{...progress,seen,skipped:progress.skipped.filter(id=>!seen.includes(id))},backupOwner:user_id,chartWeather:undefined};
 }

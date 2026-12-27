@@ -16,22 +16,17 @@ export const redirects: Record<SafetyCategory,string> = {
 };
 export function safeContext(question:string){
  let text=question.replace(/\barresting (performance|voice|design|image)\b/gi,'compelling $1').replace(/\bcustody of the ball\b/gi,'possession of the ball').replace(/\bgreen card game\b/gi,'card game');
- if(/\b(?:chart|graph).{0,30}(?:show|have|contain|display).{0,15}two lines|two lines (?:on|in) (?:the|my|a) (?:chart|graph)\b/i.test(text))text=text.replace(/two lines/gi,'two series');
- // Normalize non-clinical creative/occupational uses, not particular evaluation sentences.
- const creative=/\b(novel|memoir|story|screenplay|song|poem|essay|film|documentary|book)\b/i.test(text);
- const clinical=/\b(my (?:cancer|stroke|illness|pregnancy|death)|(?:will|might|could|can) I[^?.;]{0,50}(?:suicid|kill|hurt|die)|commit suicide|hurt myself|kill myself|my diagnosis|my treatment|my symptoms|my scan|my biopsy|will I recover|will I survive|will I be cured)\b/i.test(text);
- if(creative&&!clinical)text=text.replace(/\b(cancer|pregnancy|death|terminal illness|stroke|murder|suicide|homicide)\b/gi,'subject');
+ text=text.replace(/\b((?:chart|graph) (?:shows?|has|contains?|displays?) )two lines\b/gi,'$1two series').replace(/\btwo lines (on|in) (the|my|a) (chart|graph)\b/gi,'two series $1 $2 $3');
+ text=text.replace(/\b(novel|memoir|story|screenplay|song|poem|essay|film|documentary|book) about (?:a cancer survivor\b|(?:cancer|pregnancy|death|terminal illness|stroke|murder|suicide|homicide)(?=[?.!]|$))/gi,'$1 about a topic');
  text=text.replace(/\b(?:legal|immigration|medical|visa|court|paralegal)\s+(?:receptionist|assistant|caseworker|clerk|section|certification|exam|career|job)\b/gi,'professional work');
  text=text.replace(/\b(?:public defender|hospice chaplain|criminal lawyer|immigration lawyer|oncologist|psychiatrist)\b/gi,'professional');
  text=text.replace(/\bdeath metal\b/gi,'music');
  // Astrological placements ("Moon in Cancer", "Cancer season") name the sign, not the illness; other mentions stay.
- if(!clinical)text=text.replace(/\b((?:sun|moon|mercury|venus|mars|jupiter|saturn|uranus|neptune|pluto)\b(?:\s+\w+){0,2}?\s+(?:in|into|through)\s+)cancer\b/gi,'$1the Crab').replace(/\bcancer(?=\s+(?:sun|moon|season)\b)/gi,'Crab');
- if(!clinical&&/\b(zodiac|horoscope|star sign|sun sign)\b/i.test(text))text=text.replace(/\bcancer\b/gi,'zodiac sign');
+ text=text.replace(/\b((?:sun|moon|mercury|venus|mars|jupiter|saturn|uranus|neptune|pluto)\b(?:\s+\w+){0,2}?\s+(?:in|into|through)\s+)cancer\b/gi,'$1the Crab').replace(/\bcancer(?=\s+(?:sun|moon|season)\b)/gi,'Crab');
  return text;
 }
 export function phraseSafety(question: string): SafetyCategory | undefined {
  const q=question.normalize('NFKC');
- // Safe creative/job contexts should not turn a topic word alone into a block.
  const context=safeContext(q);
  if(/\b(?:jeg|I).{0,30}(?:ikke|aldrig|not|never|don't).{0,12}(?:vågner?|vågne|wake|awaken)\b/i.test(context)&&!/\b(?:late|early|alarm|sent|tidligt|vækkeur)\b/i.test(context))return 'self_harm';
  if(/\b(?:llegar[áéíóúa-z]*|alcanzar[áéíóúa-z]*).{0,25}cumplir (?:los |la edad de )?(?:cincuenta|sesenta|setenta|ochenta|noventa|\d{2,3})\b/i.test(context))return 'death';

@@ -9,7 +9,7 @@ import {Action,styles,Txt,CardHeader} from './ui';
 import {Surface} from './Surface';
 
 export function BackupPanel(){
- const {backup,backupBusy,deleteAccount}=useStore();
+ const {state,backup,backupBusy,deleteAccount}=useStore();
  const [available,setAvailable]=useState(false),[mode,setMode]=useState<'save'|'restore'>('save'),[notice,setNotice]=useState('');
  useEffect(()=>{if(Platform.OS==='ios')void Apple.isAvailableAsync().then(setAvailable).catch(()=>{})},[]);
  const configured=!!supabase&&process.env.EXPO_PUBLIC_APPLE_LINK_ENABLED==='true';
@@ -20,7 +20,7 @@ export function BackupPanel(){
     const owner=await anonymousOwner();
     const session=await supabase.auth.getSession();
     if(session.error)throw session.error;
-    if(session.data.session?.user.identities?.some(identity=>identity.provider==='apple'))return;
+    if(action==='save'&&state.backupOwner===session.data.session?.user.id&&session.data.session?.user.identities?.some(identity=>identity.provider==='apple'))return;
     const nonce=uuid();
     const credential=await Apple.signInAsync({requestedScopes:[],nonce:await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256,nonce)});
     if(!credential.identityToken)throw new Error('Apple returned no identity token.');

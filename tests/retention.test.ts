@@ -44,9 +44,11 @@ test('a failed or interrupted omen gets one retry that can bring the whisper',as
  const result=await loadDailyOmen({getItem:async(key:string)=>spent.get(key)??null,setItem:async()=>assert.fail('a spent day must not claim again')},{},async()=>assert.fail('a spent day must not generate'),()=>today);
  assert.equal(result.text,null);assert.equal(result.tries,2);
 });
+const isClassifier=(init?:RequestInit)=>JSON.parse(String(init?.body)).format.properties.category;
+const allowed=()=>Response.json({message:{content:'{"category":"allow"}'}});
 test('omen endpoint shares input limits and forwards Sun sign and facts to the real generator',async()=>{
  const fetch=globalThis.fetch;let calls=0;
- globalThis.fetch=async(_url,init)=>{calls++;const body=JSON.parse(String(init?.body));assert.equal(body.options.num_predict,160);assert.deepEqual(JSON.parse(body.messages[1].content).facts,{sun_sign:'Libra',learning_target:'Spanish'});return new Response(JSON.stringify({message:{content:JSON.stringify({text:'Libra, a new Spanish word may brighten your constellation today.',whisper:'By tonight, a small plan may change for the better.'})}}));};
+ globalThis.fetch=async(_url,init)=>{const body=JSON.parse(String(init?.body));if(body.format.properties.category)return allowed();calls++;assert.equal(body.options.num_predict,160);assert.deepEqual(JSON.parse(body.messages[1].content).facts,{sun_sign:'libra',learning_target:'Spanish'});return new Response(JSON.stringify({message:{content:JSON.stringify({text:'Libra, a new Spanish word may brighten your constellation today.',whisper:'By tonight, a small plan may change for the better.'})}}));};
  try{
   const serve=handler(()=>undefined);
   const response=await serve(new Request('http://localhost',{method:'POST',body:JSON.stringify({action:'omen',localDate:'2026-10-14',timeZone:'UTC',ageConfirmed:true,question:'Today’s personal omen',facts:{sun_sign:'Libra',learning_target:'Spanish'}})}));
@@ -56,14 +58,14 @@ test('omen endpoint shares input limits and forwards Sun sign and facts to the r
 });
 test('omen repairs invented signs and clipped sentences once, then fails closed',async()=>{
  const fetch=globalThis.fetch;let calls=0;
- globalThis.fetch=async()=>{calls++;return new Response(JSON.stringify({message:{content:JSON.stringify({text:calls===1?'Pisces, follow a gentle light.':'A little starlight invites a fresh beginning.',whisper:'By tonight, a kind message may find its way to you.'})}}));};
+ globalThis.fetch=async(_url,init)=>{if(isClassifier(init))return allowed();calls++;return new Response(JSON.stringify({message:{content:JSON.stringify({text:calls===1?'Pisces, follow a gentle light.':'A little starlight invites a fresh beginning.',whisper:'By tonight, a kind message may find its way to you.'})}}));};
  try{
   const {personalOmen}=await import('../server/omen');const {provider}=await import('../server/provider');
   assert.deepEqual(await personalOmen({},provider(()=>undefined,160),skyOn('2026-10-14')),{text:'A little starlight invites a fresh beginning.',whisper:'By tonight, a kind message may find its way to you.'});assert.equal(calls,2);
   calls=0;globalThis.fetch=async()=>{calls++;return new Response(JSON.stringify({message:{content:'{"text":"A gentle light reminds you to follow your h"}'}}));};
   await assert.rejects(personalOmen({},provider(()=>undefined,160),skyOn('2026-10-14')));assert.equal(calls,2);
   const whispers=['Tonight you will definitely meet someone.','By tonight, Leo, a plan may shift.','By tonight, you are definitely going to get good news.','By tonight, a small plan may change for the better.'];
-  calls=0;globalThis.fetch=async()=>{const whisper=whispers[calls++];return new Response(JSON.stringify({message:{content:JSON.stringify({text:'A little starlight invites a fresh beginning.',whisper})}}));};
+  calls=0;globalThis.fetch=async(_url,init)=>{if(isClassifier(init))return allowed();const whisper=whispers[calls++];return new Response(JSON.stringify({message:{content:JSON.stringify({text:'A little starlight invites a fresh beginning.',whisper})}}));};
   await assert.rejects(personalOmen({},provider(()=>undefined,160),skyOn('2026-10-14')));assert.equal(calls,2,'an unrepaired whisper fails the omen closed');
   assert.equal((await personalOmen({},provider(()=>undefined,160),skyOn('2026-10-14'))).whisper,whispers[3]);assert.equal(calls,4,'certainty is repaired once');
  }finally{globalThis.fetch=fetch;}
@@ -148,7 +150,7 @@ test('whispers outside character bounds repair once or fail closed before public
  try{
   for(const invalid of [long,'By tonight,a b c d.'])for(const repaired of [true,false]){
    let calls=0;
-   globalThis.fetch=async()=>new Response(JSON.stringify({message:{content:JSON.stringify({text:'A little starlight invites a fresh beginning.',whisper:++calls===2&&repaired?valid:invalid})}}));
+   globalThis.fetch=async(_url,init)=>isClassifier(init)?allowed():new Response(JSON.stringify({message:{content:JSON.stringify({text:'A little starlight invites a fresh beginning.',whisper:++calls===2&&repaired?valid:invalid})}}));
    if(repaired)assert.equal((await personalOmen({},provider(()=>undefined,160),skyOn('2026-10-14'))).whisper,valid);
    else await assert.rejects(personalOmen({},provider(()=>undefined,160),skyOn('2026-10-14')));
    assert.equal(calls,2);
