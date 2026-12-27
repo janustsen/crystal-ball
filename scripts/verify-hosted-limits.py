@@ -99,6 +99,39 @@ with tempfile.TemporaryDirectory(prefix='hosted-limits-', dir=os.environ.get('TM
             sql(f"set role {role}; select * from public.ai_monthly_spend;", False)
         print('PASS service-only RPCs and ledger permissions')
 
+        other = '10000000-0000-4000-8000-000000000002'
+        sql(f"insert into auth.users values('{other}');")
+
+        def viewer_sql(viewer):
+            return f"""set role service_role; set request.headers='{{"x-crystal-viewer":"{viewer}"}}'; """
+
+        def hold(viewer, amount, free):
+            key = str(uuid.uuid4())
+            call = f"reserve_ai_neurons('{key}','{'a'*32}',{amount})" if free else f"reserve_ai_spend('{key}',{amount})"
+            try:
+                return key if key in sql(viewer_sql(viewer) + 'select public.' + call) else None
+            except AssertionError as error:
+                if free or 'AI daily quota reached' not in str(error):
+                    raise
+                return None
+
+        for free, cap, maximum in [(False, 250000000, 39591600), (True, 2000000000, 885798000)]:
+            # Leave exactly one unit available and race the same viewer over independent connections.
+            for _ in range((cap-1)//maximum):
+                assert hold(user, maximum, free)
+            last = hold(user, (cap-1)%maximum, free)
+            assert last
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                assert sum(bool(key) for key in pool.map(lambda _: hold(user, 1, free), range(8))) == 1
+            assert not hold(user, 1, free)
+            assert hold(other, maximum, free)
+            settle = 'settle_ai_neurons' if free else 'settle_ai_spend'
+            sql(f"set role service_role; select public.{settle}('{last}',1);")
+            assert hold(user, (cap-1)%maximum-1, free)
+            assert not hold(user, 1, free)
+        print('PASS per-viewer daily spend and neurons: concurrent ceiling, settlement and independent second viewer')
+        sql('truncate public.ai_monthly_spend,public.ai_spend_reservations,public.ai_daily_neurons,public.ai_neuron_reservations;')
+
         def reserve(amount, ok=True):
             key = str(uuid.uuid4())
             sql(f"set role service_role; select public.reserve_ai_spend('{key}',{amount});", ok)

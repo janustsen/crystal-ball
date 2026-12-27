@@ -44,6 +44,9 @@ alter default privileges in schema public grant all on tables to anon,authentica
 alter default privileges in schema public grant execute on functions to anon,authenticated,service_role;
 SQL
 for migration in supabase/migrations/*.sql; do
+  if [[ "$migration" == */202612260010_social_rpc_hardening.sql ]]; then
+    "${sql[@]}" -q -f scripts/sql-hardening-upgrade.sql
+  fi
   "${sql[@]}" -f "$migration" >"$cluster/migration.log"
 done
 # These once shared a version with another file, so databases that applied them under the old version re-run them.

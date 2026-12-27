@@ -59,7 +59,7 @@ select public.set_school('sfusd-lowell');
 select proof.assert(not exists(select 1 from public.school_circle_suggestions() where circle_id=:'school_circle'),'same-school outsider cannot discover private circle');
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002';
 select public.block_person(member=>'00000000-0000-0000-0000-000000000001');
-select proof.assert((select count(*)=0 from public.tonights_sky(true)),'blocked school stars excluded');
+select proof.assert((select count(*)>0 from public.tonights_sky(true)),'identified block preserves anonymous school stars');
 select proof.assert(not exists(select 1 from public.school_circle_suggestions() where user_id='00000000-0000-0000-0000-000000000001'),'blocked school suggestions excluded');
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
 select proof.assert(not exists(select 1 from public.school_circle_suggestions() where user_id='00000000-0000-0000-0000-000000000002'),'reverse block hides suggestions');

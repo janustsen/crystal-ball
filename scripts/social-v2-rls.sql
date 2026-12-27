@@ -79,6 +79,11 @@ set role authenticated;
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
 select public.create_circle() as other_circle \gset
 select proof.reject(format('select public.request_circle_invite(%L,''adult_two'')',:'other_circle'),'P0001');
+savepoint decline_history;
+select public.leave_circle(:'c');
+select proof.assert(not exists(select from public.circles where id=:'c'),'declined Circle deleted');
+select proof.reject(format('select public.request_circle_invite(%L,''adult_two'')',:'other_circle'),'P0001');
+rollback to decline_history;
 select public.leave_circle(:'other_circle');
 reset role;
 update public.circle_requests set declined_at=now()-interval '24 hours' where id=:'request';
@@ -179,8 +184,8 @@ select public.set_social_push('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 select proof.reject('select public.claim_social_pushes()','42501');
 reset role;
 set role service_role;
-select proof.assert((select count(*)>0 from public.claim_social_pushes()),'trusted worker can lease allowed notifications');
-select proof.assert((select count(*)=0 from public.claim_social_pushes()),'active delivery lease prevents duplicate concurrent claims');
+select id as leased from public.claim_social_pushes() limit 1 \gset
+select proof.assert(not exists(select from public.claim_social_pushes() where id=:'leased'),'active delivery lease prevents duplicate concurrent claims');
 reset role;
 -- All twenty requests count for the UTC day even after a decline.
 insert into auth.users select ('60000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid from generate_series(1,21) i;
@@ -195,6 +200,12 @@ select id as limit_request from public.circle_inbox() \gset
 select public.answer_circle_invite(:'limit_request',false);
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002';
 select proof.reject(format('select public.request_circle_invite(%L,''limit_21'')',:'c'),'P0001');
+select public.manage_circle(:'c','00000000-0000-0000-0000-000000000001','remove');
+select public.leave_circle(:'c');
+select public.create_circle() as replacement \gset
+select proof.reject(format('select public.request_circle_invite(%L,''limit_21'')',:'replacement'),'P0001');
+set request.jwt.claim.sub='60000000-0000-0000-0000-000000000002';
+select proof.assert(not exists(select from public.circle_inbox()),'deleted Circle has no actionable invitations');
 set role anon;
 select proof.reject('select public.search_handles(''adult'')','42501');
 select proof.reject('select * from public.circle_forecasts','42501');

@@ -85,6 +85,11 @@ select 'SKY'||(:zone_offset)::text as friday_zone,'SKY'||(:zone_offset+2)::text 
 update public.social_profiles set time_zone=:'friday_zone' where user_id='a0000000-0000-0000-0000-000000000001';
 update public.sky_pushes set week=(now() at time zone :'friday_zone')::date;
 update public.sky_omens set week=(now() at time zone :'friday_zone')::date;
+savepoint sky_batch;
+update public.social_profiles set time_zone=:'friday_zone',sky_push=true where user_id='a0000000-0000-0000-0000-000000000002';
+select proof.assert((select count(*)=1 from public.claim_sky_pushes()),'one Sky job fits after a social send');
+select proof.assert((select count(*)=2 and sum(attempts)=1 from public.sky_pushes),'unclaimed Sky job retains all retries');
+rollback to sky_batch;
 set role service_role;
 select proof.assert((select count(*)=1 from public.claim_sky_pushes() where kind='sky' and token='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' and circle_id is null),'the worker leases a generic Sky push');
 select proof.assert((select count(*)=0 from public.claim_sky_pushes()),'an active lease prevents duplicate claims');

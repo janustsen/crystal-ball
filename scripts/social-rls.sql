@@ -231,7 +231,7 @@ select proof.reject(format('select public.join_circle(%L)',:'extra_invite'),'P00
 reset role; update public.social_profiles set plus=true,plus_until=now()+interval '1 week' where user_id='00000000-0000-0000-0000-000000000004'; set role authenticated;
 select public.join_circle(:'extra_invite');
 select proof.assert((select count(*)=6 from public.circle_members where user_id=auth.uid()),'Plus member can join beyond five circles');
--- Retained Star IDs must not bypass either direction of a block.
+-- Retained Star IDs must respect anonymous blocks in both directions.
 reset role;
 -- Reset the withdrawn fixture used by the earlier immutable-publication check.
 update public.sky_stars set withdrawn=false where id=:'reported_star';
@@ -256,9 +256,8 @@ select proof.assert((select resonances=0 from public.tonights_sky() where id=:'r
 reset role;
 delete from public.social_blocks;
 delete from public.star_blocks;
+insert into public.star_blocks(user_id,blocked_id) values('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002');
 set role authenticated;
-set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
-select public.block_person(member=>'00000000-0000-0000-0000-000000000002');
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002';
 select proof.reject(format('select public.resonate(%L)',:'reported_star'),'P0001');
 select proof.reject(format('select public.report_star(%L)',:'reported_star'),'P0001');

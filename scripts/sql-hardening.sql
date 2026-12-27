@@ -20,6 +20,13 @@ insert into public.circle_members(circle_id,user_id,joined_at)
  from public.circles c cross join public.social_profiles p where c.id::text like 'af100000%' and p.handle in ('proof_01','proof_02');
 set role authenticated;
 set request.jwt.claim.sub='af000000-0000-0000-0000-000000000002';
+savepoint identified_block;
+select proof.assert(exists(select from public.tonights_sky() where id='af000000-0000-0000-0000-000000000001'),'star visible before handle block');
+select public.block_handle('proof_01');
+select proof.assert(not exists(select from public.search_handles('proof_01')),'handle block applied');
+select proof.assert(exists(select from public.tonights_sky() where id='af000000-0000-0000-0000-000000000001'),'handle block cannot identify anonymous author');
+select public.resonate('af000000-0000-0000-0000-000000000001');
+rollback to identified_block;
 select public.block_person(star=>'af000000-0000-0000-0000-000000000001');
 select proof.assert(exists(select from public.search_handles('proof_01')),'anonymous block preserves handle visibility');
 select proof.assert(exists(select from public.circle_people() where user_id='af000000-0000-0000-0000-000000000001'),'anonymous block preserves Circle visibility');
@@ -89,17 +96,29 @@ select public.set_social_push(repeat('c',64));
 update public.social_notifications set deliver_after=now()-interval '24 hours' where user_id=auth.uid();
 select proof.assert(not exists(select from public.claim_social_pushes() where token=repeat('c',64)),'expired pushes are never claimed');
 update public.social_notifications set deliver_after=now() where user_id=auth.uid();
+savepoint interrupted_worker;
+insert into public.social_notifications(user_id,actor_id,circle_id,kind,reference_id)
+ select auth.uid(),'af000000-0000-0000-0000-000000000002','af100000-0000-0000-0000-000000000001','joined',gen_random_uuid()
+ from generate_series(1,101);
+set role service_role;
+select proof.assert((select count(*)=1 from public.claim_social_pushes()),'worker leases one social job within its send window');
+update public.social_notifications set claimed_until=now()-interval '1 second',next_attempt_at=now() where claimed_until is not null;
+select proof.assert((select count(*)=1 from public.claim_social_pushes()),'worker can restart after lease expiry');
+select proof.assert((select sum(attempts)=2 and count(*) filter(where attempts=0)>=100 from public.social_notifications where user_id=auth.uid()),'interrupted worker leaves the queue tail untouched');
+rollback to interrupted_worker;
 set role service_role;
 select id as job from public.claim_social_pushes() where token=repeat('c',64) order by id limit 1 \gset
 select proof.assert((select attempts=1 and next_attempt_at=now()+interval '5 minutes' from public.social_notifications where id=:'job'),'first social retry delay');
 update public.social_notifications set claimed_until=null where id=:'job';
+savepoint backoff;
 select proof.assert(not exists(select from public.claim_social_pushes() where id=:'job'),'released social lease still backs off');
 update public.social_notifications set next_attempt_at=now(),attempts=4 where id=:'job';
 select proof.assert(exists(select from public.claim_social_pushes() where id=:'job'),'fifth claim allowed');
 select proof.assert((select attempts=5 and next_attempt_at=now()+interval '80 minutes' from public.social_notifications where id=:'job'),'social exponential backoff');
 update public.social_notifications set claimed_until=null,next_attempt_at=now() where id=:'job';
 select proof.assert(not exists(select from public.claim_social_pushes() where id=:'job'),'sixth claim denied');
-select id as rejected from public.social_notifications where user_id=auth.uid() and id<>:'job' and kind='joined' limit 1 \gset
+rollback to backoff;
+select id as rejected from public.claim_social_pushes() where token=repeat('c',64) and kind='joined' limit 1 \gset
 set role authenticated;
 select public.set_social_push(repeat('d',64));
 set role service_role;
