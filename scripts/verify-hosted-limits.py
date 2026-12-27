@@ -102,14 +102,12 @@ with tempfile.TemporaryDirectory(prefix='hosted-limits-', dir=os.environ.get('TM
         other = '10000000-0000-4000-8000-000000000002'
         sql(f"insert into auth.users values('{other}');")
 
-        def viewer_sql(viewer):
-            return f"""set role service_role; set request.headers='{{"x-crystal-viewer":"{viewer}"}}'; """
-
-        def hold(viewer, amount, free):
+        def hold(viewer, amount, free, account='a'*32):
             key = str(uuid.uuid4())
-            call = f"reserve_ai_neurons('{key}','{'a'*32}',{amount})" if free else f"reserve_ai_spend('{key}',{amount})"
+            headers = f"""set request.headers='{{"x-crystal-viewer":"{viewer}"}}';""" if viewer else ''
+            call = f"reserve_ai_neurons('{key}','{account}',{amount})" if free else f"reserve_ai_spend('{key}',{amount})"
             try:
-                return key if key in sql(viewer_sql(viewer) + 'select public.' + call) else None
+                return key if key in sql(f'set role service_role; {headers} select public.{call}') else None
             except AssertionError as error:
                 if free or 'AI daily quota reached' not in str(error):
                     raise
@@ -122,13 +120,17 @@ with tempfile.TemporaryDirectory(prefix='hosted-limits-', dir=os.environ.get('TM
             last = hold(user, (cap-1)%maximum, free)
             assert last
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-                assert sum(bool(key) for key in pool.map(lambda _: hold(user, 1, free), range(8))) == 1
+                assert sum(bool(key) for key in pool.map(lambda account: hold(user, 1, free, account), ['a'*32, 'b'*32]*4)) == 1
             assert not hold(user, 1, free)
             assert hold(other, maximum, free)
             settle = 'settle_ai_neurons' if free else 'settle_ai_spend'
             sql(f"set role service_role; select public.{settle}('{last}',1);")
             assert hold(user, (cap-1)%maximum-1, free)
             assert not hold(user, 1, free)
+            # Legacy or system calls cannot bypass the ceiling by omitting identity.
+            for _ in range(cap//maximum):
+                assert hold(None, maximum, free)
+            assert not hold(None, maximum, free)
         print('PASS per-viewer daily spend and neurons: concurrent ceiling, settlement and independent second viewer')
         sql('truncate public.ai_monthly_spend,public.ai_spend_reservations,public.ai_daily_neurons,public.ai_neuron_reservations;')
 

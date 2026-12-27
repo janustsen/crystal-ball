@@ -9,8 +9,7 @@ revoke all on public.star_blocks from public,anon,authenticated;
 
 create function social_private.star_blocked(author uuid,viewer uuid) returns boolean
  language sql stable set search_path='' as $$
- select exists(select 1 from public.star_blocks where (user_id=viewer and blocked_id=author) or (user_id=author and blocked_id=viewer))
- or exists(select 1 from public.social_blocks where (user_id=viewer and blocked_id=author) or (user_id=author and blocked_id=viewer));
+ select exists(select 1 from public.star_blocks where (user_id=viewer and blocked_id=author) or (user_id=author and blocked_id=viewer));
 $$;
 revoke all on function social_private.star_blocked(uuid,uuid) from public,anon,authenticated;
 
@@ -115,8 +114,20 @@ create or replace function public.search_handles(prefix text) returns table(hand
  order by p.handle limit 20;
 $$;
 
-alter table public.circle_requests add column declined_at timestamptz;
+-- Retain quota and cooldown history when the last member leaves. Orphans are never actionable.
+alter table public.circle_requests
+ drop constraint circle_requests_circle_id_fkey,
+ alter column circle_id drop not null,
+ add foreign key(circle_id) references public.circles on delete set null,
+ add column declined_at timestamptz;
+update public.circle_requests set declined_at=created_at where status='declined';
 create index circle_requests_by_sender on public.circle_requests(sender_id,created_at);
+
+create or replace function public.circle_inbox() returns table(id uuid,circle_id uuid,handle text,display_name text,avatar text)
+ language sql stable security definer set search_path='' as $$
+ select r.id,r.circle_id,p.handle,p.display_name,p.avatar from public.circle_requests r join public.social_profiles p on p.user_id=r.sender_id
+ where r.recipient_id=auth.uid() and r.circle_id is not null and r.status='pending' and r.expires_at>now() and not social_private.blocked(r.sender_id);
+$$;
 
 create or replace function public.answer_circle_invite(request_id uuid,accept boolean) returns void
  language plpgsql security definer set search_path='' as $$
@@ -150,12 +161,65 @@ create or replace function public.request_circle_invite(target uuid,target_handl
   if person is null or exists(select 1 from public.circle_members where circle_id=target and user_id=person) then raise exception 'This person is unavailable'; end if;
   if (select count(*) from public.circle_requests where sender_id=auth.uid() and created_at>=date_trunc('day',now() at time zone 'UTC') at time zone 'UTC')>=20 then raise exception 'You have sent 20 invites today'; end if;
   if exists(select 1 from public.circle_requests where sender_id=auth.uid() and recipient_id=person
-   and status='declined' and coalesce(declined_at,created_at)>now()-interval '24 hours') then
+   and declined_at>now()-interval '24 hours') then
    raise exception 'This person is unavailable';
   end if;
   update public.circle_requests set status='declined' where circle_id=target and recipient_id=person and status='pending' and expires_at<=now();
   insert into public.circle_requests(circle_id,sender_id,recipient_id) values(target,auth.uid(),person) returning id into request_id;
   insert into public.social_notifications(user_id,actor_id,circle_id,kind,reference_id) values(person,auth.uid(),target,'invite',request_id);
+ end;
+$$;
+
+-- Service-only RPCs receive the verified viewer from the server. System and legacy calls
+-- without a viewer share one bounded allowance. Settlement replaces a hold with actual usage.
+create function social_private.ai_viewer() returns uuid language sql stable set search_path='' as $$
+ select coalesce(auth.uid(),(nullif(current_setting('request.headers',true),'')::jsonb->>'x-crystal-viewer')::uuid);
+$$;
+revoke all on function social_private.ai_viewer() from public,anon,authenticated;
+alter table public.ai_spend_reservations add column user_id uuid references auth.users on delete set null, add column day date;
+alter table public.ai_neuron_reservations add column user_id uuid references auth.users on delete set null;
+create index ai_spend_by_viewer on public.ai_spend_reservations(day,user_id);
+create index ai_neurons_by_viewer on public.ai_neuron_reservations(day,user_id);
+
+create or replace function public.reserve_ai_spend(reservation uuid,amount bigint) returns uuid
+ language plpgsql security definer set search_path='' as $$
+ declare target date:=date_trunc('month',now() at time zone 'UTC')::date; total public.ai_monthly_spend; viewer uuid:=social_private.ai_viewer();
+  today date:=(now() at time zone 'UTC')::date;
+ begin
+  if amount is null or amount<=0 or amount>39591600 then raise exception 'Invalid AI reservation'; end if;
+  -- No inference may straddle the billing month (attempts time out within 90s).
+  if now() at time zone 'UTC'>=target+interval '1 month'-interval '5 minutes' then raise exception 'AI monthly budget reached'; end if;
+  insert into public.ai_monthly_spend(month) values(target) on conflict do nothing;
+  select * into total from public.ai_monthly_spend where month=target for update;
+  if total.reserved+total.actual+amount>25000000000 then raise exception 'AI monthly budget reached'; end if;
+  -- The monthly row lock serializes the daily check and insert, including the first hold.
+  if (select coalesce(sum(coalesce(actual,reserved)),0) from public.ai_spend_reservations
+      where day=today and user_id is not distinct from viewer)+amount>250000000 then
+   raise exception 'AI daily quota reached';
+  end if;
+  insert into public.ai_spend_reservations(id,month,reserved,user_id,day) values(reservation,target,amount,viewer,today);
+  update public.ai_monthly_spend set reserved=ai_monthly_spend.reserved+amount where month=target;
+  return reservation;
+ end;
+$$;
+
+create or replace function public.reserve_ai_neurons(reservation uuid,account text,amount bigint) returns uuid
+ language plpgsql security definer set search_path='' as $$
+ declare target date:=(now() at time zone 'UTC')::date; total public.ai_daily_neurons; viewer uuid:=social_private.ai_viewer();
+ begin
+  if account is null or account !~ '^[a-f0-9]{32}$' or amount is null or amount<=0 or amount>885798000 then raise exception 'Invalid neuron reservation'; end if;
+  -- A 90-second attempt must finish before the provider resets at midnight UTC.
+  if now() at time zone 'UTC'>=target+interval '1 day'-interval '5 minutes' then return null; end if;
+  insert into public.ai_daily_neurons(account,day) values(account,target) on conflict do nothing;
+  select * into total from public.ai_daily_neurons n where n.provider='cloudflare' and n.account=reserve_ai_neurons.account and n.day=target for update;
+  if total.reserved+total.actual+amount>10000000000 then return null; end if;
+  -- A viewer's allowance spans provider accounts, whose global ledger rows lock separately.
+  perform pg_advisory_xact_lock(hashtextextended(coalesce(viewer::text,'system'),1));
+  if (select coalesce(sum(coalesce(actual,reserved)),0) from public.ai_neuron_reservations
+      where day=target and user_id is not distinct from viewer)+amount>2000000000 then return null; end if;
+  insert into public.ai_neuron_reservations(id,account,day,reserved,user_id) values(reservation,account,target,amount,viewer);
+  update public.ai_daily_neurons n set reserved=n.reserved+amount where n.provider='cloudflare' and n.account=reserve_ai_neurons.account and n.day=target;
+  return reservation;
  end;
 $$;
 
@@ -223,14 +287,26 @@ create or replace function public.sky_omen_targets(target_week date) returns tab
 $$;
 
 -- A token belongs to one account. Serialize registrations for the same APNs device.
+alter table public.social_push_tokens add constraint normalized_apns_token check(token=lower(token)) not valid;
 delete from public.social_push_tokens t where not t.circle_push
  and not exists(select 1 from public.social_profiles p where p.user_id=t.user_id and p.sky_push);
+
+-- Legacy rows have no updated_at. Prefer commit time when tracked, then transaction age and row order.
+with ranked as (
+ select user_id,row_number() over(partition by lower(token) order by
+  case when current_setting('track_commit_timestamp')='on' then pg_xact_commit_timestamp(xmin) end desc nulls last,
+  age(xmin),cmin::text::bigint desc,ctid desc) as position
+ from public.social_push_tokens
+)
+delete from public.social_push_tokens t using ranked r where t.user_id=r.user_id and r.position>1;
+update public.social_push_tokens set token=lower(token) where token<>lower(token);
+alter table public.social_push_tokens validate constraint normalized_apns_token;
 
 create function social_private.register_push(push_token text,enable_circle boolean) returns void
  language plpgsql set search_path='' as $$
  begin
   perform pg_advisory_xact_lock(hashtextextended(lower(push_token),0));
-  delete from public.social_push_tokens where lower(token)=lower(push_token) and user_id<>auth.uid();
+  delete from public.social_push_tokens where token=lower(push_token) and user_id<>auth.uid();
   insert into public.social_push_tokens as t(user_id,token,circle_push) values(auth.uid(),lower(push_token),enable_circle)
    on conflict(user_id) do update set token=excluded.token,circle_push=t.circle_push or excluded.circle_push;
  end;
@@ -277,6 +353,8 @@ alter table public.sky_pushes
  add column next_attempt_at timestamptz not null default now(),
  add column created_at timestamptz not null default now();
 
+-- The serial worker claims both queues up front. Two 15s claims plus two 10s sends
+-- and two 15s acknowledgments fit its 100s window even at the timeout bounds.
 create or replace function public.claim_social_pushes() returns table(id uuid,token text,kind text,circle_id uuid)
  language plpgsql security definer set search_path='' as $$
  begin
@@ -288,7 +366,7 @@ create or replace function public.claim_social_pushes() returns table(id uuid,to
    and ((n.kind='invite' and exists(select 1 from public.circle_requests r where r.id=n.reference_id and r.status='pending' and r.expires_at>now()))
     or (n.kind='seal' and exists(select 1 from public.sealed_forecasts s where s.id=n.reference_id and not s.revoked and s.opened_at is null))
     or (n.kind in ('joined','forecast','vote') and exists(select 1 from public.circle_members m where m.circle_id=n.circle_id and m.user_id=n.user_id)))
-   order by n.deliver_after,n.id limit 100 for update of n skip locked
+   order by n.deliver_after,n.id limit 1 for update of n skip locked
   ), claimed as (update public.social_notifications n set claimed_until=now()+interval '5 minutes',
     attempts=n.attempts+1,next_attempt_at=now()+interval '5 minutes'*power(2,n.attempts)
    from pending p where n.id=p.id returning n.id,n.kind,n.circle_id)
@@ -308,7 +386,7 @@ create or replace function public.claim_sky_pushes() returns table(id uuid,token
     and pr.sky_push and s.week=(now() at time zone pr.time_zone)::date
     and extract(isodow from now() at time zone pr.time_zone)=5 and (now() at time zone pr.time_zone)::time>='20:00'
     and exists(select 1 from social_private.sky_omens_for(pr.user_id,s.week))
-   order by s.week,s.created_at,s.id limit 100 for update of s skip locked
+   order by s.week,s.created_at,s.id limit 1 for update of s skip locked
   ), claimed as (update public.sky_pushes s set claimed_until=now()+interval '5 minutes',
     attempts=s.attempts+1,next_attempt_at=now()+interval '5 minutes'*power(2,s.attempts)
    from pending p where s.id=p.id returning s.id)
@@ -329,7 +407,7 @@ create function public.retire_push(notification uuid,kind text,invalid_token tex
    update public.social_notifications n set next_attempt_at='infinity',claimed_until=null
     where n.id=notification and n.kind=retire_push.kind and n.delivered_at is null and n.claimed_until is not null returning n.user_id into recipient;
   end if;
-  delete from public.social_push_tokens where user_id=recipient and token=invalid_token;
+  delete from public.social_push_tokens where user_id=recipient and token=lower(invalid_token);
   return recipient is not null;
  end;
 $$;

@@ -7,8 +7,10 @@ create temp view rpc_contract as
 create temp table previous_rpc as table rpc_contract;
 insert into auth.users(id) select ('cc000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid from generate_series(1,3) i;
 insert into public.social_push_tokens(user_id,token,circle_push) values
- ('cc000000-0000-0000-0000-000000000001',repeat('ab',32),true),
- ('cc000000-0000-0000-0000-000000000002',repeat('AB',32),true),
+ ('cc000000-0000-0000-0000-000000000002',repeat('cd',32),true),
+ ('cc000000-0000-0000-0000-000000000001',repeat('ab',32),true);
+update public.social_push_tokens set token=repeat('AB',32) where user_id='cc000000-0000-0000-0000-000000000002';
+insert into public.social_push_tokens(user_id,token,circle_push) values
  ('cc000000-0000-0000-0000-000000000003',repeat('Ab',32),false);
 \ir ../supabase/migrations/202612260010_social_rpc_hardening.sql
 do $$

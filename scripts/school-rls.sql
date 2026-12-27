@@ -5,6 +5,7 @@ delete from public.circles;
 update public.social_profiles set plus=true,plus_until=now()+interval '1 week';
 reset role;
 delete from public.social_blocks;
+delete from public.star_blocks;
 delete from public.star_reports;
 update public.sky_stars set withdrawn=false;
 set role anon;
