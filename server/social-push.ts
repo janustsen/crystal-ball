@@ -14,11 +14,16 @@ export function apnsPayload(message:ReturnType<typeof pushMessage>){
 export function serviceRpc(env:(key:string)=>string|undefined,transport:typeof fetch=fetch){
  const base=env('SUPABASE_URL'),key=env('SUPABASE_SERVICE_ROLE_KEY');
  if(!base||!key)throw new Error('Configure Supabase before running social jobs.');
- return async(name:ServerRpc|'retire_push',body:unknown)=>{
+ const headers={apikey:key,authorization:`Bearer ${key}`,'Content-Type':'application/json'};
+ return async(name:ServerRpc|'retire_push',body:Record<string,unknown>)=>{
   const path=name==='retire_push'?'rpc/retire_push':serverRpcs[name];
-  const response=await transport(`${base}/rest/v1/${path}`,{method:'POST',headers:{apikey:key,authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
-  // Older deployments expose only finish_* until the queue migration lands.
-  if(name==='retire_push'&&response.status===404&&(await response.json()).code==='PGRST202')return 'unavailable';
+  let response=await transport(`${base}/rest/v1/${path}`,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+  if(name==='retire_push'&&response.status===404&&(await response.json()).code==='PGRST202'){
+   // Before #105, an indefinite lease stops retries. Both finish RPCs record successful delivery.
+   const table=body.kind==='sky'?'sky_pushes':'social_notifications';
+   const filter=`id=eq.${encodeURIComponent(String(body.notification))}&delivered_at=is.null&claimed_until=not.is.null`;
+   response=await transport(`${base}/rest/v1/${table}?${filter}`,{method:'PATCH',headers,body:JSON.stringify({claimed_until:'infinity'}),signal:AbortSignal.timeout(15000)});
+  }
   if(!response.ok)throw new Error('Social push queue unavailable.');
   return response.status===204?null:response.json();
  };
@@ -54,11 +59,11 @@ export async function deliverSocialPushes(env:(key:string)=>string|undefined,tra
    const result=await send(pushMessage(job));
    if(result===false)continue;
    if(result!==true){
-    const retired=await rpc('retire_push',{notification:job.id,kind:job.kind,invalid_token:result==='invalid-token'?job.token:null});
-    if(retired!=='unavailable')continue;
+    await rpc('retire_push',{notification:job.id,kind:job.kind,invalid_token:result==='invalid-token'?job.token:null});
+    continue;
    }
    await rpc(job.kind==='sky'?'finish_sky_push':'finish_social_push',{notification:job.id});
-   if(result===true)accepted++;
+   accepted++;
   }catch{/* Network failures stay leased, then retry on the next scheduled run. */}
  }
  return {queued:jobs.length,accepted};

@@ -11,6 +11,7 @@ export class BillingError extends PublicError{constructor(message:string,readonl
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Share a pending store check across requests in this worker until the profile timestamp is written.
 const syncing=new Map<string,Promise<Balance>>();
+const confirmations=new Map<string,{latest:number;previous?:number}>();
 const periodDays={week:7,month:30,year:365};
 export const plusStyles='Ball and card styles are a Plus extra.';
 
@@ -65,8 +66,21 @@ export function billing(env:Env){
   if(!freeRetry&&readingsLeft(await rpc('reading_balance',{viewer}))<=0)throw new BillingError(noReadings,402);
   return reading;
  }
- function sync(viewer:string){
+ function sync(viewer:string,confirmed=false){
   const id=`${base}:${viewer}`;
+  if(confirmed){
+   // The client hint is untrusted. Allow two fresh checks per minute per viewer in this worker, independent of pending polls.
+   const now=Date.now(),cutoff=now-60_000;
+   for(const [key,times] of confirmations){
+    if(times.latest>cutoff)break;
+    confirmations.delete(key);
+   }
+   const recent=confirmations.get(id);
+   if(recent?.previous!==undefined&&recent.previous>cutoff)throw new BillingError('Please wait a minute before checking purchases again.',429);
+   confirmations.delete(id);
+   confirmations.set(id,{latest:now,previous:recent?.latest});
+   return reconcile(viewer);
+  }
   const pending=syncing.get(id);
   if(pending)return pending;
   const work=syncIfStale(viewer).finally(()=>syncing.delete(id));
@@ -172,7 +186,7 @@ export function billingHandler(env:Env,webhookOnly=false){
    if(!service)return reply({message:'Purchases are not connected in this preview.'},503);
    const viewer=await service.user(request),body=await billingBody(request);
    if(body?.action==='balance')return reply(await service.balance(viewer));
-   if(body?.action==='sync')return reply(await service.sync(viewer));
+   if(body?.action==='sync')return reply(await service.sync(viewer,body.confirmed===true));
    if(body?.action==='styles')return reply(await service.styles(viewer,body.ball,body.card));
    if(body?.action==='askBonus')return reply(await service.askBonus(viewer,body.answered));
    if(body?.action==='simulate')return reply(await service.simulate(viewer,body.kind));
