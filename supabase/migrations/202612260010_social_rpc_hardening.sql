@@ -170,20 +170,28 @@ create or replace function public.request_circle_invite(target uuid,target_handl
  end;
 $$;
 
--- Service-only RPCs receive the verified viewer from the server. System and legacy calls
--- without a viewer share one bounded allowance. Settlement replaces a hold with actual usage.
+-- The server supplies the verified viewer. Only scheduled Sky can use global capacity
+-- without a daily viewer limit. Unmarked calls without a viewer share a bounded allowance.
 create function social_private.ai_viewer() returns uuid language sql stable set search_path='' as $$
  select coalesce(auth.uid(),(nullif(current_setting('request.headers',true),'')::jsonb->>'x-crystal-viewer')::uuid);
 $$;
-revoke all on function social_private.ai_viewer() from public,anon,authenticated;
-alter table public.ai_spend_reservations add column user_id uuid references auth.users on delete set null, add column day date;
-alter table public.ai_neuron_reservations add column user_id uuid references auth.users on delete set null;
+create function social_private.is_sky_call() returns boolean language sql stable set search_path='' as $$
+ select current_setting('role')='service_role' and auth.uid() is null
+  and not (headers ? 'x-crystal-viewer') and lower(btrim(coalesce(headers->>'x-crystal-caller',''),E' \t\r\n'))='sky'
+ from (select nullif(current_setting('request.headers',true),'')::jsonb as headers) request;
+$$;
+revoke all on function social_private.ai_viewer(),social_private.is_sky_call() from public,anon,authenticated;
+alter table public.ai_spend_reservations add column user_id uuid references auth.users on delete set null,
+ add column day date, add column system_sky boolean not null default false;
+alter table public.ai_neuron_reservations add column user_id uuid references auth.users on delete set null,
+ add column system_sky boolean not null default false;
 create index ai_spend_by_viewer on public.ai_spend_reservations(day,user_id);
 create index ai_neurons_by_viewer on public.ai_neuron_reservations(day,user_id);
 
 create or replace function public.reserve_ai_spend(reservation uuid,amount bigint) returns uuid
  language plpgsql security definer set search_path='' as $$
  declare target date:=date_trunc('month',now() at time zone 'UTC')::date; total public.ai_monthly_spend; viewer uuid:=social_private.ai_viewer();
+  sky boolean:=social_private.is_sky_call();
   today date:=(now() at time zone 'UTC')::date;
  begin
   if amount is null or amount<=0 or amount>39591600 then raise exception 'Invalid AI reservation'; end if;
@@ -193,11 +201,11 @@ create or replace function public.reserve_ai_spend(reservation uuid,amount bigin
   select * into total from public.ai_monthly_spend where month=target for update;
   if total.reserved+total.actual+amount>25000000000 then raise exception 'AI monthly budget reached'; end if;
   -- The monthly row lock serializes the daily check and insert, including the first hold.
-  if (select coalesce(sum(coalesce(actual,reserved)),0) from public.ai_spend_reservations
-      where day=today and user_id is not distinct from viewer)+amount>250000000 then
+  if not sky and (select coalesce(sum(coalesce(actual,reserved)),0) from public.ai_spend_reservations
+      where day=today and not system_sky and user_id is not distinct from viewer)+amount>250000000 then
    raise exception 'AI daily quota reached';
   end if;
-  insert into public.ai_spend_reservations(id,month,reserved,user_id,day) values(reservation,target,amount,viewer,today);
+  insert into public.ai_spend_reservations(id,month,reserved,user_id,day,system_sky) values(reservation,target,amount,viewer,today,sky);
   update public.ai_monthly_spend set reserved=ai_monthly_spend.reserved+amount where month=target;
   return reservation;
  end;
@@ -206,6 +214,7 @@ $$;
 create or replace function public.reserve_ai_neurons(reservation uuid,account text,amount bigint) returns uuid
  language plpgsql security definer set search_path='' as $$
  declare target date:=(now() at time zone 'UTC')::date; total public.ai_daily_neurons; viewer uuid:=social_private.ai_viewer();
+  sky boolean:=social_private.is_sky_call();
  begin
   if account is null or account !~ '^[a-f0-9]{32}$' or amount is null or amount<=0 or amount>885798000 then raise exception 'Invalid neuron reservation'; end if;
   -- A 90-second attempt must finish before the provider resets at midnight UTC.
@@ -214,10 +223,12 @@ create or replace function public.reserve_ai_neurons(reservation uuid,account te
   select * into total from public.ai_daily_neurons n where n.provider='cloudflare' and n.account=reserve_ai_neurons.account and n.day=target for update;
   if total.reserved+total.actual+amount>10000000000 then return null; end if;
   -- A viewer's allowance spans provider accounts, whose global ledger rows lock separately.
-  perform pg_advisory_xact_lock(hashtextextended(coalesce(viewer::text,'system'),1));
-  if (select coalesce(sum(coalesce(actual,reserved)),0) from public.ai_neuron_reservations
-      where day=target and user_id is not distinct from viewer)+amount>2000000000 then return null; end if;
-  insert into public.ai_neuron_reservations(id,account,day,reserved,user_id) values(reservation,account,target,amount,viewer);
+  if not sky then
+   perform pg_advisory_xact_lock(hashtextextended(coalesce(viewer::text,'system'),1));
+   if (select coalesce(sum(coalesce(actual,reserved)),0) from public.ai_neuron_reservations
+       where day=target and not system_sky and user_id is not distinct from viewer)+amount>2000000000 then return null; end if;
+  end if;
+  insert into public.ai_neuron_reservations(id,account,day,reserved,user_id,system_sky) values(reservation,account,target,amount,viewer,sky);
   update public.ai_daily_neurons n set reserved=n.reserved+amount where n.provider='cloudflare' and n.account=reserve_ai_neurons.account and n.day=target;
   return reservation;
  end;
@@ -288,9 +299,6 @@ $$;
 
 -- A token belongs to one account. Serialize registrations for the same APNs device.
 alter table public.social_push_tokens add constraint normalized_apns_token check(token=lower(token)) not valid;
-delete from public.social_push_tokens t where not t.circle_push
- and not exists(select 1 from public.social_profiles p where p.user_id=t.user_id and p.sky_push);
-
 -- Legacy rows have no updated_at. Prefer commit time when tracked, then transaction age and row order.
 with ranked as (
  select user_id,row_number() over(partition by lower(token) order by
@@ -299,6 +307,9 @@ with ranked as (
  from public.social_push_tokens
 )
 delete from public.social_push_tokens t using ranked r where t.user_id=r.user_id and r.position>1;
+-- Resolve ownership before honoring opt-outs so an older account cannot regain the device.
+delete from public.social_push_tokens t where not t.circle_push
+ and not exists(select 1 from public.social_profiles p where p.user_id=t.user_id and p.sky_push);
 update public.social_push_tokens set token=lower(token) where token<>lower(token);
 alter table public.social_push_tokens validate constraint normalized_apns_token;
 
