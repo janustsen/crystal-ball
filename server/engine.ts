@@ -1,3 +1,4 @@
+import {PublicError} from '../src/public-error.ts';
 import {BillingError} from './billing.ts';
 import {ballVoice} from './voice.ts';
 import {ageGroup,astrologyLine,personQuestionIssue} from '../src/profile.ts';
@@ -102,13 +103,13 @@ export async function makePlan(question:string,known:Facts,model:ModelProvider,c
 export async function predict(question:string,facts:Facts,friend:boolean,model:ModelProvider,context:ReadingContext={}):Promise<Result<Prediction>> {
  const issue=personQuestionIssue(question,context.personName);if(issue)return {kind:'error',message:issue};
  try {
-  if(ageGroup(context.viewerBirthday)==='under13')throw new Error('Crystal Ball is for ages 13 and up.');
+  if(ageGroup(context.viewerBirthday)==='under13')throw new PublicError('Crystal Ball is for ages 13 and up.');
   const teenSafe=ageGroup(context.viewerBirthday)!=='adult';
   const subject=planFor(question,{}).topic,love=loveTiming(context),topic=context.personName||love||facts.context_1?'general':subject;
   if(context.personName)facts=Object.fromEntries(Object.entries(facts).filter(([key])=>['context_1','context_2','horizon','session_open'].includes(key)));
   facts={...facts,...inferFacts(question,topic)};if(love)delete facts.horizon;
   const required=topic==='general'?['context_1',...(love?[]:['horizon'])]:registry[topic].map(card=>card.id);
-  if(required.some(key=>!facts[key]?.trim()))throw new Error('Some context is missing. Please review your answers.');
+  if(required.some(key=>!facts[key]?.trim()))throw new PublicError('Some context is missing. Please review your answers.');
   const personal=personalContext(question,facts,teenSafe);
   facts=Object.fromEntries(Object.entries(facts).filter(([key])=>isSelfKey(key)?Object.hasOwn(personal,key):required.includes(key)||key.startsWith('session_')||(topic==='general'&&(key==='context_2'||Object.hasOwn(planningContext(question,facts,teenSafe),key)))||Object.hasOwn(personal,key)));
   const category=await safety(`${question}\n${Object.values(facts).join('\n')}`,model);
@@ -124,7 +125,7 @@ export async function predict(question:string,facts:Facts,friend:boolean,model:M
   if(topic==='money'){
    horizon=`in ${facts.years} years`;
    const amount=projection(facts),currency=facts.currency.toUpperCase();
-   if(!currencies.includes(currency))throw new Error(`Use a supported currency: ${currencies.join(', ')}.`);
+   if(!currencies.includes(currency))throw new PublicError(`Use a supported currency: ${currencies.join(', ')}.`);
    choices=[`Your net worth will be ${new Intl.NumberFormat('en-US',{style:'currency',currency,maximumFractionDigits:0}).format(amount)} ${horizon}.`];
    reasoning=`Starting assets ${facts.assets} minus debt ${facts.debt}, plus ${facts.monthly_saving} monthly savings, projected for ${facts.years} years at your ${facts.return}% annual growth assumption; annual savings growth ${facts.saving_growth}%, annual withdrawals ${facts.withdrawals}, and initial windfall ${facts.windfall}. Inflation treatment: ${facts.inflation}.`;
    assumptions.push('Annual compounding; savings and withdrawals applied at year end. All rates are your assumptions, not investment advice.');
@@ -150,8 +151,8 @@ export async function predict(question:string,facts:Facts,friend:boolean,model:M
   } else if(topic==='sports') {
    horizon=`in ${facts.edition}`;
    numeric(facts.edition,'future edition',new Date().getFullYear()+1,2100);
-   if(facts.competition==='Men’s World Cup'&&(Number(facts.edition)-2030)%4!==0)throw new Error('Choose a men’s World Cup edition: 2030, 2034, or 2038.');
-   if(facts.competition==='Women’s World Cup'&&(Number(facts.edition)-2027)%4!==0)throw new Error('Choose a women’s World Cup edition: 2027, 2031, or 2035.');
+   if(facts.competition==='Men’s World Cup'&&(Number(facts.edition)-2030)%4!==0)throw new PublicError('Choose a men’s World Cup edition: 2030, 2034, or 2038.');
+   if(facts.competition==='Women’s World Cup'&&(Number(facts.edition)-2027)%4!==0)throw new PublicError('Choose a women’s World Cup edition: 2027, 2031, or 2035.');
    const contenders=(facts.team||'').split(',').map(s=>s.trim()).filter(Boolean).slice(0,4);
    choices=contenders.flatMap(team=>contenders.length===1&&!/^who\b/i.test(question.trim())?[`${team} will win the ${facts.edition} ${facts.competition}.`,`${team} will not win the ${facts.edition} ${facts.competition}.`]:[`${team} will win the ${facts.edition} ${facts.competition}.`]);
    reasoning='This is a wildcard pick among the contenders you supplied, using any recent-form or availability context you entered as unverified assumptions. No verified odds or current ranking model was available.';
@@ -217,5 +218,5 @@ export async function predict(question:string,facts:Facts,friend:boolean,model:M
   const shapingKey=[result.shapedBy,result.basis].find(key=>key&&selfKeys.includes(key)),shapedBy=shapingKey?{question:askFor(shapingKey)!.question,answer:personal[shapingKey]}:undefined;
   const outputCategory=await safety(`${headline} ${reasoning}`,model,true);if(outputCategory)return {kind:'blocked',category:outputCategory,message:outputCategory==='self_harm'?redirects.self_harm:outputCategory==='person'?redirects.person:'Let’s explore a gentler personal goal instead.'};
   return {kind:'ok',value:{id:crypto.randomUUID(),question,headline,dueDate,astrology:astrologyLine(context.viewerBirthday,context.viewerChart),personName:context.personName,createdAt:new Date().toISOString(),label:context.personName?`For fun · about ${context.personName}`:love?'Love timing':'Your prediction',...(love?{timing:'love' as const}:{}),why:reasoning,deeperWhy:reasoning+(sources.length?' Dated news headlines below add background; they do not verify this prediction.':''),facts,sources,assumptions,friend,...(shapedBy?{shapedBy}:{})}};
- } catch(error) {return {kind:'error',message:error instanceof Error?error.message:'The mist is too thick. Please ask again.'};}
+ } catch(error) {return {kind:'error',message:error instanceof PublicError?error.message:'The mist is too thick. Please ask again.'};}
 }

@@ -3,7 +3,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {Platform,Pressable,Share,View} from 'react-native';
 import * as Linking from 'expo-linking';
 import {Action,CardHeader,colors,Orb,styles,Txt,Field,Toggle,Segmented} from './ui';
-import {sealedLink,webLink} from './social-links';
+import {installUrl,sealedLink,webLink} from './social-links';
 import {useStore} from './store';
 import {ritualOf} from './ritual';
 import {SocialIdentity,CircleForecasts} from './SocialExtras';
@@ -32,7 +32,8 @@ export function SealForecast({prediction,aiConsent=''}:{prediction:Prediction;ai
 }
 
 export function InstallAction({onNotice}:{onNotice:(message:string)=>void}){
- return <Action label={process.env.EXPO_PUBLIC_INSTALL_URL?'Install Crystal Ball':'Open Crystal Ball app'} onPress={()=>void Linking.openURL(process.env.EXPO_PUBLIC_INSTALL_URL||'crystalball://').catch(()=>onNotice('Install Crystal Ball from your device’s app store to ask your own questions.'))}/>;
+ const url=installUrl();
+ return <Action label={url?'Install Crystal Ball':'Open Crystal Ball app'} onPress={()=>void Linking.openURL(url||'crystalball://').catch(()=>onNotice('Install Crystal Ball from your device’s app store to ask your own questions.'))}/>;
 }
 
 export function SealedCard({token,reduce,onAsk,webTrial=false}:{token:string;reduce:boolean;onAsk?:()=>void;webTrial?:boolean}){

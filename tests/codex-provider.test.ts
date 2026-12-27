@@ -8,6 +8,9 @@ test('Codex cannot be selected by the deployed factory or production runtime',()
  assert.throws(()=>handler(k=>k==='MODEL_PROVIDER'?'codex':undefined),/Unknown model/);
  assert.throws(()=>codexProvider(k=>k==='NODE_ENV'?'production':undefined),/development-only/);
 });
+test('model names cannot be command options',()=>{
+ assert.throws(()=>codexProvider(k=>k==='CODEX_MODEL'?'--help':undefined),/CODEX_MODEL/);
+});
 test('CLI boundary uses argv/stdin, ChatGPT auth, read-only ephemeral requests and the common repair validator',async()=>{
  await mkdir('.local',{recursive:true});const dir=await mkdtemp(resolve('.local/codex-test-'));
  const before={PATH:process.env.PATH,OPENAI_API_KEY:process.env.OPENAI_API_KEY,CODEX_API_KEY:process.env.CODEX_API_KEY,CODEX_TEST_LOG:process.env.CODEX_TEST_LOG};

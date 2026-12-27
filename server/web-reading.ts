@@ -1,3 +1,4 @@
+import {PublicError} from '../src/public-error.ts';
 import {serverRpcs,type ServerRpc} from './rpc.ts';
 import {BillingError} from './billing.ts';
 import {sha256,validProof,webReadingUsed,webNetworkUsed,webReadingsResting,type WebReading} from '../src/web-reading.ts';
@@ -15,7 +16,7 @@ export function webReadings(env:Env){
  const browsers=new Map<string,Reservation>(),networks=new Map<string,Reservation>();
  async function rpc(name:ServerRpc,args:object){
   const response=await fetch(`${base}/rest/v1/${serverRpcs[name]}`,{method:'POST',headers:{apikey:key!,authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(args),signal:AbortSignal.timeout(5000)});
-  if(!response.ok)throw new Error('Web readings are unavailable right now. Please try again later.');
+  if(!response.ok)throw new PublicError('Web readings are unavailable right now. Please try again later.');
   return response.json().catch(()=>null);
  }
  async function claim(request:Request,proof:unknown):Promise<Claim>{
@@ -46,7 +47,7 @@ export function webReadings(env:Env){
     return;
    }
   }
-  throw new Error('Your web reading reservation expired. Please try again.');
+  throw new PublicError('Your web reading reservation expired. Please try again.');
  }
  // A failed forecast gives the visitor their reading back.
  async function release(claimed:Claim){

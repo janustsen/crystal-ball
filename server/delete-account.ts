@@ -27,7 +27,8 @@ export function deleteAccountHandler(env:Env,transport:typeof fetch=fetch){
    if(!exchange.ok)return refuse('Apple confirmation expired. Please try again.',400);
    const tokens=await exchange.json();
    // This ID token comes directly from Apple's authenticated HTTPS token exchange, never from the app.
-   const claims=JSON.parse(atob(tokens.id_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
+   const payload=tokens.id_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
+   const claims=JSON.parse(atob(payload.padEnd(Math.ceil(payload.length/4)*4,'=')));
    if(claims.sub!==subject||claims.aud!==client||claims.iss!=='https://appleid.apple.com'||!Number.isFinite(claims.exp)||claims.exp<=now||typeof tokens.refresh_token!=='string'||!tokens.refresh_token)return refuse('Confirm with the Apple account linked to this backup.',403);
    const revoked=await applePost('revoke',{token:tokens.refresh_token,token_type_hint:'refresh_token'});
    if(!revoked.ok)return refuse('Apple access could not be revoked. Your account has not been deleted. Try again.',502);

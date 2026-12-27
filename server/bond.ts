@@ -1,3 +1,4 @@
+import {PublicError} from '../src/public-error.ts';
 import {ballVoice} from './voice.ts';
 import {hedge} from './engine.ts';
 import {safety,redirects} from './safety.ts';
@@ -23,7 +24,7 @@ export const withoutName=(text:string,name:string,replacement='the person')=>tex
 export async function bondReading(partner:BondPartner,model:ModelProvider,context:ReadingContext={}):Promise<Result<Prediction>> {
  const {name}=partner;
  try {
-  if(ageGroup(context.viewerBirthday)==='under13')throw new Error('Crystal Ball is for ages 13 and up.');
+  if(ageGroup(context.viewerBirthday)==='under13')throw new PublicError('Crystal Ball is for ages 13 and up.');
   const bond=bondOf(context.viewerBirthday,name,partner.sign),lead=`You and ${name} will `;
   const valid=(x:unknown)=>{
    if(!x||typeof x!=='object'||!('moment'in x)||!('why'in x)||!('horizon'in x)||typeof x.moment!=='string'||typeof x.why!=='string'||!horizons.includes(String(x.horizon)))return {valid:false,feedback:'Return moment, why and one allowed horizon.'};
@@ -46,5 +47,5 @@ export async function bondReading(partner:BondPartner,model:ModelProvider,contex
   const category=await safety(`${headline} ${why}`,model,true);
   if(category)return {kind:'blocked',category,message:category==='self_harm'?redirects.self_harm:redirects.person};
   return {kind:'ok',value:{id:crypto.randomUUID(),question:bondQuestion(name),headline,dueDate:checkInDueDate(draft.horizon,context.localDate),astrology:astrologyLine(context.viewerBirthday,context.viewerChart),personName:name,createdAt:new Date().toISOString(),label:`Your bond with ${name}`,why,facts:{},sources:[],assumptions:[],friend:false,bond}};
- } catch(error) {return {kind:'error',message:error instanceof Error?error.message:'The mist is too thick. Please ask again.'};}
+ } catch(error) {return {kind:'error',message:error instanceof PublicError?error.message:'The mist is too thick. Please ask again.'};}
 }

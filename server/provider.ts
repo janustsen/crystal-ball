@@ -1,3 +1,4 @@
+import {PublicError} from '../src/public-error.ts';
 import {cloudflare,cloudflareEndpoint,deepinfra} from './hosted-config.ts';
 export type JsonSchema = Record<string, unknown>;
 export type Validation = boolean | {valid: boolean; feedback: string};
@@ -24,7 +25,7 @@ export function validatedProvider(complete:(messages:ModelMessage[],schema:JsonS
    try{const parsed:unknown=JSON.parse(content);const verdict=await valid(parsed);if(verdict===true||(typeof verdict==='object'&&verdict.valid))return parsed as T;if(typeof verdict==='object')feedback=verdict.feedback}catch{/* One constrained repair, then fail closed. */}
    messages.push({role:'assistant',content:String(content).slice(0,6000)},{role:'user',content:`Repair the previous output. Validation issue: ${feedback}. Return only one complete JSON object satisfying the schema and all system constraints.`});
   }
-  throw new Error('The mist is too thick. Please ask again.');
+  throw new PublicError('The mist is too thick. Please ask again.');
  }};
 }
 
@@ -83,5 +84,5 @@ export function provider(env:(key:string)=>string|undefined,maxTokens?:number,ti
 }
 
 export function requireAiConsent(env:(key:string)=>string|undefined,consent:unknown){
- if(env('MODEL_PROVIDER')==='hosted'&&(!env('HOSTED_MODEL_DISCLOSURE')||consent!==env('HOSTED_MODEL_DISCLOSURE')))throw new Error('Please allow sharing with the named AI provider before asking.');
+ if(env('MODEL_PROVIDER')==='hosted'&&(!env('HOSTED_MODEL_DISCLOSURE')||consent!==env('HOSTED_MODEL_DISCLOSURE')))throw new PublicError('Please allow sharing with the named AI provider before asking.');
 }
